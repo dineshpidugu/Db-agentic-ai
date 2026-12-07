@@ -115,7 +115,7 @@ function tableHTML(cols, rows, truncated) {
   const head = cols.map((c) => "<th>" + esc(c) + "</th>").join("");
   const body = rows.map((r) => "<tr>" + r.map((v) => "<td>" + esc(v ?? "") + "</td>").join("") + "</tr>").join("");
   return '<div class="tablewrap"><table><thead><tr>' + head + "</tr></thead><tbody>" + body + "</tbody></table></div>" +
-    (truncated ? '<div class="badge-trunc">Result truncated to the row limit.</div>' : "");
+    (truncated ? '<div class="badge-trunc">Row limit reached: there may be more rows.</div>' : "");
 }
 function setBusy(b) { busy = b; $("send").disabled = b; if (!b && typingEl) { typingEl.remove(); typingEl = null; } }
 function showTyping() { if (!typingEl) { typingEl = document.createElement("div"); typingEl.className = "typing"; typingEl.textContent = "Thinking…"; log.appendChild(typingEl); scroll(); } }

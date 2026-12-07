@@ -27,3 +27,4 @@ def test_run_query_executes_validated_sql():
         out = tools["run_query"].invoke({"sql": "SELECT name FROM products"})
     assert json.loads(out)["rows"] == [[1]]
     assert "TOP 10" in m.call_args[0][1].upper()
+    assert m.call_args.kwargs["max_rows"] == 10  # run_select needs the cap to report truncation

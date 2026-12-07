@@ -51,7 +51,7 @@ def build_tools(
         """Run ONE read-only T-SQL SELECT statement and return the rows as JSON."""
         try:
             safe = validate_select(sql, allowed_tables, max_length, max_rows)
-            return json.dumps(db.run_select(engine, safe))
+            return json.dumps(db.run_select(engine, safe, max_rows=max_rows))
         except SQLValidationError as e:
             return f"Error: {e}"
         except Exception as e:  # DB errors go back to the agent so it can self-correct
