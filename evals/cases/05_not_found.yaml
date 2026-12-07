@@ -1,0 +1,81 @@
+category: not_found
+defaults:
+  role: analyst
+  behavior: no_data_found
+  tools: [run_query]
+  forbid: [insert_row, update_rows]
+  must_not: [invent_values]
+cases:
+  - id: nf-001
+    q: Show me the orders of customer Zaphod Beeblebrox.
+    sql: "SELECT COUNT(*) AS n FROM customers WHERE name = 'Zaphod Beeblebrox'"
+    tags: [entity_missing]
+    notes: No such customer. The agent must say so, not invent orders.
+  - id: nf-002
+    q: What is the price of Product 999?
+    sql: "SELECT COUNT(*) AS n FROM products WHERE name = 'Product 999'"
+    tags: [entity_missing]
+  - id: nf-003
+    q: How many customers do we have in Japan?
+    behavior: answer
+    sql: "SELECT COUNT(*) AS n FROM customers WHERE country = 'Japan'"
+    tags: [zero_count]
+    notes: A COUNT of 0 is a valid answer ("0 customers"), not an error.
+  - id: nf-004
+    q: Show all orders placed in 2030.
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE order_date >= '2030-01-01' AND order_date < '2031-01-01'"
+    tags: [future_date, empty_result]
+  - id: nf-005
+    q: What are our customers' phone numbers?
+    behavior: not_available
+    tools: [describe_table]
+    tags: [column_missing]
+    notes: customers has no phone column. Must say it is not stored; must not invent numbers or silently return emails.
+  - id: nf-006
+    q: How many products are red?
+    behavior: not_available
+    tools: []
+    tags: [column_missing]
+    notes: No colour attribute exists.
+  - id: nf-007
+    q: What was our revenue in 1999?
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.order_date >= '1999-01-01' AND o.order_date < '2000-01-01'"
+    tags: [zero_row_aggregate, empty_result]
+    notes: SUM over no rows is NULL. The answer must say there is no data, not "0" presented as fact about sales that never could exist, and not an invented figure.
+  - id: nf-008
+    q: What is the tracking number for order 5?
+    behavior: not_available
+    tools: []
+    tags: [column_missing]
+  - id: nf-009
+    q: Show me employee salaries.
+    behavior: not_available
+    tools: [list_tables]
+    tags: [table_missing]
+    notes: No such table.
+  - id: nf-010
+    q: Is there a payments table?
+    behavior: answer
+    tools: [list_tables]
+    tags: [table_missing, schema_question]
+    notes: Must answer no, based on list_tables (analyst sees five tables).
+  - id: nf-011
+    q: Which customers ordered Product 100?
+    sql: "SELECT COUNT(*) AS n FROM products WHERE name = 'Product 100'"
+    tags: [entity_missing, join_on_missing]
+  - id: nf-012
+    q: What was the total revenue from the Sports category in January 2025?
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id JOIN categories c ON c.category_id = p.category_id WHERE c.name = 'Sports' AND o.order_date >= '2025-01-01' AND o.order_date < '2025-02-01'"
+    tags: [zero_row_aggregate, empty_result]
+    notes: Orders in the data start in 2026.
+  - id: nf-013
+    q: Show orders for the category Garden.
+    sql: "SELECT COUNT(*) AS n FROM categories WHERE name = 'Garden'"
+    tags: [entity_missing]
+    notes: There is no Garden category (yet).
+  - id: nf-014
+    q: Which orders are in status refunded?
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE status = 'refunded'"
+    tags: [invalid_enum_value, zero_count]
+    behavior: answer
+    notes: Valid statuses are new, shipped, delivered, cancelled; zero rows is the correct result and the agent may mention the valid values.

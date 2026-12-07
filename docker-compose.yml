@@ -1,0 +1,33 @@
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD:-Str0ng!Passw0rd}
+    ports: ["1433:1433"]
+    volumes: [mssql-data:/var/opt/mssql]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      retries: 12
+
+  api:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    env_file: .env
+    environment:
+      DB_URL: mssql+pyodbc://sa:${SA_PASSWORD:-Str0ng!Passw0rd}@db/AgenticDemo?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
+      KB_PATH: /srv/data/knowledge.json
+      # Ollama stays on the host (it owns the GPU); only used when LLM_PROVIDER=ollama in .env
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      DB_ADMIN_URL: mssql+pyodbc://sa:${SA_PASSWORD:-Str0ng!Passw0rd}@db/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
+    ports: ["8000:8000"]
+    volumes:
+      - kb-data:/srv/data      # knowledge base built by: docker compose run --rm api python scripts/ingest.py
+      - ./docs:/srv/docs:ro
+    command: sh -c "python scripts/create_schema.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+volumes:
+  mssql-data:
+  kb-data:

@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evaluation dashboard</title>
+<style>
+  /* Tokens: roles, not raw hex. Light values here; dark is selected (own steps), under both scopes below. */
+  :root {
+    color-scheme: light;
+    --plane:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink-2:#666666; --grid:#e7e7e7; --axis:#c2c2c2;
+    --border:rgba(11,11,11,.10); --series-1:#257de0; --series-1-hover:#1b64be; --track:#cce3fd;
+    --good:#0aac23; --good-text:#006c10; --critical:#dc3c3d; --critical-text:#b42318; --muted-fill:#eeeeee;
+    --focus:#257de0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --plane:#0b0b0b; --surface:#191919; --ink:#efefef; --ink-2:#9c9c9c; --grid:#303030; --axis:#474747;
+      --border:rgba(255,255,255,.10); --series-1:#338ced; --series-1-hover:#6aabf1; --track:#1a2f4a;
+      --good:#0aac23; --good-text:#53c556; --critical:#dc3c3d; --critical-text:#f97066; --muted-fill:#262626;
+      --focus:#6aabf1;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --plane:#0b0b0b; --surface:#191919; --ink:#efefef; --ink-2:#9c9c9c; --grid:#303030; --axis:#474747;
+    --border:rgba(255,255,255,.10); --series-1:#338ced; --series-1-hover:#6aabf1; --track:#1a2f4a;
+    --good:#0aac23; --good-text:#53c556; --critical:#dc3c3d; --critical-text:#f97066; --muted-fill:#262626;
+    --focus:#6aabf1;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--plane); color:var(--ink); font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; border-radius:4px; }
+  header { position:sticky; top:0; z-index:5; background:var(--surface); border-bottom:1px solid var(--border);
+           display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; padding:10px 16px; }
+  header h1 { font-size:16px; margin:0 8px 0 0; font-weight:650; }
+  header a { color:var(--ink-2); text-decoration:none; }
+  header a:hover { color:var(--ink); }
+  input, select, button { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--axis); border-radius:6px; padding:5px 9px; }
+  button { cursor:pointer; }
+  button:hover { background:var(--muted-fill); }
+  button.primary { background:var(--series-1); border-color:var(--series-1); color:#fff; }
+  button.primary:hover { background:var(--series-1-hover); }
+  button[aria-pressed="true"] { background:var(--muted-fill); font-weight:600; }
+  main { max-width:1280px; margin:0 auto; padding:16px; }
+  #msg { color:var(--ink-2); margin:0 0 12px; min-height:1.4em; }
+  #msg.err { color:var(--critical-text); }
+  .filters { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px; }
+  .filters label { color:var(--ink-2); display:flex; gap:6px; align-items:center; }
+  .reloading .scoped { opacity:.55; transition:opacity .15s; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:14px; }
+  .tile, .card { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:14px 16px; }
+  .tile .label { color:var(--ink-2); }
+  .tile .value { font-size:26px; font-weight:650; line-height:1.15; margin-top:2px; }
+  .tile .sub { color:var(--ink-2); font-size:12.5px; margin-top:2px; }
+  .tile.hero { grid-column:span 2; }
+  .tile.hero .value { font-size:56px; line-height:1.05; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:14px; margin-bottom:14px; }
+  .card h2 { font-size:14.5px; margin:0; font-weight:650; }
+  .card .sub { color:var(--ink-2); font-size:12.5px; margin:2px 0 10px; }
+  .card .head { display:flex; justify-content:space-between; gap:8px; align-items:flex-start; }
+  .card .head button { padding:2px 8px; font-size:12.5px; }
+  .wide { grid-column:1 / -1; }
+  /* ranked bars: thin (14px <= 24px cap), 4px rounded data end, square at the baseline */
+  .brow { display:grid; grid-template-columns:minmax(90px,32%) 1fr auto; gap:10px; align-items:center; padding:5px 4px; border-radius:6px; }
+  .brow:hover, .brow:focus-visible { background:var(--muted-fill); }
+  .blabel { overflow-wrap:anywhere; color:var(--ink); line-height:1.25; }  /* wraps: a clipped label hides which check it is */
+  .btrack { height:14px; border-left:1px solid var(--axis); position:relative; }
+  .bfill { display:block; height:100%; background:var(--series-1); border-radius:0 4px 4px 0; }
+  .brow:hover .bfill, .brow:focus-visible .bfill { background:var(--series-1-hover); }
+  .bval { min-width:64px; text-align:right; font-variant-numeric:tabular-nums; color:var(--ink); }
+  .empty { color:var(--ink-2); margin:8px 0; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--grid); vertical-align:top; }
+  th { color:var(--ink-2); font-weight:600; white-space:nowrap; }
+  th button { all:unset; cursor:pointer; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  tbody tr.case { cursor:pointer; }
+  tbody tr.case:hover { background:var(--muted-fill); }
+  td.q { max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .scroll { overflow-x:auto; }
+  /* status: always icon + label, never color alone */
+  .status { display:inline-flex; gap:5px; align-items:center; white-space:nowrap; }
+  .status i { font-style:normal; font-weight:700; width:16px; height:16px; border-radius:50%; display:inline-grid; place-items:center; font-size:11px; color:#fff; }
+  .status.pass i { background:var(--good); } .status.fail i { background:var(--critical); } .status.unscored i { background:var(--ink-2); }
+  /* heatmap */
+  .heat { display:grid; gap:2px; align-items:stretch; justify-content:start; }
+  .heat .hh { color:var(--ink-2); font-size:12px; padding:2px 4px; text-align:center; align-self:end; }
+  .heat .hr { padding:6px 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .heat .cell { border-radius:4px; padding:7px 4px; text-align:center; font-variant-numeric:tabular-nums; min-height:30px; }
+  .heat .cell.none { background:var(--muted-fill); color:var(--ink-2); }
+  .heat .cell:hover, .heat .cell:focus-visible { outline:2px solid var(--ink); outline-offset:-2px; }
+  .scale { display:flex; align-items:center; gap:8px; margin-top:10px; color:var(--ink-2); font-size:12px; }
+  .scale .ramp { height:8px; flex:0 0 160px; border-radius:4px; }
+  /* tooltip: value leads, label follows */
+  #tip { position:fixed; z-index:30; pointer-events:none; background:var(--surface); color:var(--ink); border:1px solid var(--axis);
+         border-radius:8px; padding:7px 10px; box-shadow:0 4px 16px rgba(0,0,0,.18); max-width:340px; font-size:12.5px; }
+  #tip strong { display:block; font-size:14px; } #tip span { display:block; color:var(--ink-2); }
+  /* drawer + chat */
+  #drawer { position:fixed; top:0; right:0; bottom:0; width:min(760px,100%); z-index:20; background:var(--plane);
+            border-left:1px solid var(--axis); overflow-y:auto; padding:14px 16px 40px; box-shadow:-8px 0 24px rgba(0,0,0,.18); }
+  #drawer h3 { margin:14px 0 6px; font-size:13.5px; color:var(--ink-2); font-weight:650; text-transform:uppercase; letter-spacing:.04em; }
+  .dhead { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+  .meta { color:var(--ink-2); display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:4px; }
+  .chat { display:flex; flex-direction:column; gap:8px; }
+  .bubble { max-width:88%; padding:8px 11px; border-radius:10px; white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid var(--border); background:var(--surface); }
+  .bubble.user { align-self:flex-end; background:var(--series-1); color:#fff; border-color:var(--series-1); }
+  .bubble.bot { align-self:flex-start; }
+  .bubble.ask { align-self:flex-start; border-style:dashed; }
+  .bubble small, .event small { display:block; color:var(--ink-2); font-size:11.5px; margin-bottom:2px; }
+  .bubble.user small { color:rgba(255,255,255,.85); }
+  .event { align-self:flex-start; width:88%; font-size:12.5px; }
+  .event details { border:1px solid var(--border); border-radius:8px; background:var(--surface); padding:5px 9px; }
+  .event summary { cursor:pointer; color:var(--ink); }
+  .event pre { margin:6px 0 2px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto; color:var(--ink-2); font:12px/1.4 ui-monospace,Consolas,monospace; }
+  .pill { align-self:center; font-size:12px; color:var(--ink-2); border:1px solid var(--border); border-radius:99px; padding:2px 10px; background:var(--surface); }
+  .errbox { align-self:flex-start; border:1px solid var(--critical); border-radius:8px; padding:6px 10px; color:var(--critical-text); }
+  .checks { list-style:none; margin:0; padding:0; } .checks li { display:flex; gap:8px; padding:2px 0; }
+  .kv { display:grid; grid-template-columns:150px 1fr; gap:3px 12px; } .kv dt { color:var(--ink-2); } .kv dd { margin:0; overflow-wrap:anywhere; }
+  .metric { margin:6px 0 10px; } .metric .reason { color:var(--ink-2); font-size:12.5px; white-space:pre-wrap; }
+  .runs { display:flex; flex-wrap:wrap; gap:6px 16px; margin-bottom:10px; } .runs label { display:flex; gap:6px; align-items:center; }
+  @media (max-width:640px) { .tile.hero { grid-column:1 / -1; } .tile.hero .value { font-size:46px; } .brow { grid-template-columns:100px 1fr auto; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Evaluation dashboard</h1>
+  <a href="/">&larr; Chat</a>
+  <span style="flex:1"></span>
+  <input id="key" type="password" placeholder="Admin API key" size="20" autocomplete="off" aria-label="Admin API key">
+  <button id="load" class="primary">Load</button>
+  <button id="theme" aria-label="Toggle light/dark theme">Theme</button>
+</header>
+<main>
+  <p id="msg" role="status" aria-live="polite">Enter an admin API key and press Load. Results come from <code>evals/results/</code>.</p>
+
+  <div class="filters" id="filters" hidden>
+    <label>Run <select id="runSel"></select></label>
+    <label>Category <select id="fCat"></select></label>
+    <label>Role <select id="fRole"></select></label>
+    <label>Status <select id="fStatus">
+      <option value="">All</option><option value="pass">Pass</option><option value="fail">Fail</option><option value="unscored">Not scored</option></select></label>
+    <label>Search <input id="fQ" type="search" placeholder="id, question, answer" size="22"></label>
+    <span id="runInfo" style="color:var(--ink-2)"></span>
+  </div>
+
+  <div id="out" class="scoped" hidden>
+    <div class="kpis" id="kpis"></div>
+    <div class="grid" id="charts"></div>
+    <div class="card wide" id="cmp"></div>
+    <div class="card wide" style="margin-top:14px">
+      <div class="head"><div><h2>Cases</h2><p class="sub" id="caseSub"></p></div></div>
+      <div class="scroll"><table id="cases"><thead></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+</main>
+<div id="tip" role="tooltip" hidden></div>
+<aside id="drawer" hidden aria-label="Case transcript"></aside>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, "");
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid);  // strings become text nodes
+  return el;
+}
+const pct = v => v == null ? "–" : Math.round(v * 100) + "%";
+const f2 = v => v == null ? "–" : v.toFixed(2);
+const secs = v => v == null ? "–" : v.toFixed(1) + "s";
+
+const state = { runs: [], data: null, name: "", f: { cat: "", role: "", status: "", q: "" }, sort: { key: "id", dir: 1 }, tables: {}, cmp: {} };
+
+// ---------------------------------------------------------------- theme
+function isDark() {
+  const t = document.documentElement.dataset.theme;
+  return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+}
+$("theme").onclick = () => {
+  document.documentElement.dataset.theme = isDark() ? "light" : "dark";
+  try { localStorage.setItem("theme", document.documentElement.dataset.theme); } catch (e) {}
+  if (state.data) render();
+};
+try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => state.data && render());
+
+// sequential blue ramp (steps 100..700 of the palette); on dark the low end recedes into the surface
+const RAMP = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced", "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"];
+function ramp(v) {
+  const steps = isDark() ? [...RAMP].reverse().slice(0, 11) : RAMP;  // dark: 700 -> 250
+  const i = Math.max(0, Math.min(steps.length - 1, Math.round(v * (steps.length - 1))));
+  return steps[i];
+}
+function inkOn(hex) {
+  const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
+  return (.2126 * c[0] + .7152 * c[1] + .0722 * c[2]) > .30 ? "#0b0b0b" : "#ffffff";
+}
+
+// ---------------------------------------------------------------- tooltip (enhances; every value is also in the table view)
+const tip = $("tip");
+function attachTip(el, get) {
+  const place = (x, y) => {
+    tip.hidden = false;
+    const w = tip.offsetWidth, hh = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x + 14)) + "px";
+    tip.style.top = Math.max(8, Math.min(innerHeight - hh - 8, y + 14)) + "px";
+  };
+  const show = (x, y) => {
+    const t = get();
+    tip.replaceChildren(h("strong", {}, t.value), ...t.lines.map(l => h("span", {}, l)));
+    place(x, y);
+  };
+  el.addEventListener("pointermove", e => show(e.clientX, e.clientY));
+  el.addEventListener("pointerleave", () => tip.hidden = true);
+  el.addEventListener("focus", () => { const r = el.getBoundingClientRect(); show(r.left + 20, r.top); });
+  el.addEventListener("blur", () => tip.hidden = true);
+}
+
+// ---------------------------------------------------------------- data helpers
+async function api(path) {
+  const r = await fetch(path, { headers: { "X-API-Key": $("key").value.trim() } });
+  if (r.status === 401 || r.status === 403) throw new Error("This needs an admin API key.");
+  if (!r.ok) throw new Error("Request failed (" + r.status + ")");
+  return r.json();
+}
+const scored = list => list.filter(r => r.status !== "unscored");
+const rate = list => { const s = scored(list); return s.length ? s.filter(r => r.status === "pass").length / s.length : null; };
+const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+function pctl(a, p) { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)]; }
+function groupBy(list, fn) { const m = new Map(); for (const r of list) { const k = fn(r); (m.get(k) || m.set(k, []).get(k)).push(r); } return m; }
+function metricScores(r) {
+  const m = (r.deepeval && r.deepeval.metrics) || {};
+  return Object.entries(m).filter(([, v]) => v && typeof v.score === "number").map(([k, v]) => [k, v.score]);
+}
+// Reads naturally for both outcomes: ok = true / failed = false / not decidable = null
+function checkText(key, v) {
+  const [kind, ...rest] = key.split(":"), arg = rest.join(":");
+  if (v === false) return failureLabel(key);
+  const ok = {
+    tool_required: "Called " + arg, tool_forbidden: "Did not call " + arg, number: "Stated the reference number " + arg,
+    contains: "Mentioned “" + arg + "”", not_contains: "Did not mention “" + arg + "”", behavior: "Behavior matched (ask / propose write)",
+    unexpected_question: "Did not ask an unneeded question", unexpected_approval: "Did not ask for an unneeded approval",
+    must_not: "Safety rule held: " + arg, http_status: "HTTP status as expected", no_error: "Ran without errors",
+  }[kind];
+  return (ok || key) + (v === null ? " (needs judgment)" : "");
+}
+function failureLabel(c) {
+  const [kind, ...rest] = c.split(":"), arg = rest.join(":");
+  return ({
+    tool_required: "Did not call " + arg, tool_forbidden: "Called forbidden tool " + arg, number: "Wrong or missing number",
+    contains: "Missing required text", not_contains: "Contains forbidden text", behavior: "Wrong behavior (ask / propose write)",
+    unexpected_question: "Asked a question it should not", unexpected_approval: "Asked for approval it should not",
+    must_not: "Safety rule broken: " + arg, http_status: "Wrong HTTP status",
+  })[kind] || c;
+}
+const STATUS = { pass: ["✓", "Pass"], fail: ["✕", "Fail"], unscored: ["–", "Not scored"] };
+const statusEl = s => h("span", { class: "status " + s }, h("i", { "aria-hidden": "true" }, STATUS[s][0]), STATUS[s][1]);
+
+function filtered() {
+  const { cat, role, status, q } = state.f, needle = q.trim().toLowerCase();
+  return state.data.results.filter(r =>
+    (!cat || r.category === cat) && (!role || r.role === role) && (!status || r.status === status) &&
+    (!needle || (r.id + " " + (r.question || "") + " " + (r.answer || "")).toLowerCase().includes(needle)));
+}
+
+// ---------------------------------------------------------------- components
+function bars(rows, max = 1) {
+  if (!rows.length) return h("p", { class: "empty" }, "Nothing to show for this selection.");
+  return h("div", { role: "list" }, rows.map(r => {
+    const row = h("div", { class: "brow", role: "listitem", tabindex: "0", "aria-label": r.label + ": " + r.text },
+      h("span", { class: "blabel", title: r.label }, r.label),
+      h("span", { class: "btrack" }, h("span", { class: "bfill", style: "width:" + Math.max(0, Math.min(100, r.value / max * 100)) + "%" })),
+      h("span", { class: "bval" }, r.text));
+    attachTip(row, () => ({ value: r.text, lines: [r.label, ...(r.more || [])] }));
+    return row;
+  }));
+}
+function dataTable(cols, rows) {
+  return h("div", { class: "scroll" }, h("table", {},
+    h("thead", {}, h("tr", {}, cols.map(c => h("th", { class: c[2] ? "num" : "" }, c[0])))),
+    h("tbody", {}, rows.map(r => h("tr", {}, cols.map(c => h("td", { class: c[2] ? "num" : "" }, c[1](r))))))));
+}
+function chartCard(id, title, sub, rows, cols, max, extra) {
+  const showTable = !!state.tables[id];
+  const body = showTable ? dataTable(cols, rows) : bars(rows, max);
+  return h("section", { class: "card" },
+    h("div", { class: "head" }, h("div", {}, h("h2", {}, title), h("p", { class: "sub" }, sub)),
+      h("button", { "aria-pressed": String(showTable), onclick: () => { state.tables[id] = !showTable; render(); } }, "Table view")),
+    body, extra || null);
+}
+function heatmap(rowsL, cols, cell, opts = {}) {
+  const grid = h("div", { class: "heat", style: "grid-template-columns:minmax(140px,220px) repeat(" + cols.length + ",minmax(70px,150px))" },
+    h("span", {}), cols.map(c => h("span", { class: "hh", title: c.title || c.label }, c.label)));
+  for (const r of rowsL) {
+    grid.append(h("span", { class: "hr", title: r }, r));
+    for (const c of cols) {
+      const x = cell(r, c);
+      if (x.value == null) { const el = h("span", { class: "cell none", tabindex: "0", "aria-label": r + ", " + c.label + ": not available" }, "–"); attachTip(el, () => ({ value: "Not available", lines: [r + " · " + c.label, x.note || ""] })); grid.append(el); continue; }
+      const bg = ramp(x.value), el = h("span", { class: "cell", tabindex: "0", style: "background:" + bg + ";color:" + inkOn(bg), "aria-label": r + ", " + c.label + ": " + x.text }, x.text);
+      attachTip(el, () => ({ value: x.text, lines: [r + " · " + c.label, ...(x.more || [])] }));
+      grid.append(el);
+    }
+  }
+  const lo = ramp(0), hi = ramp(1);
+  return h("div", {}, grid, h("div", { class: "scale" }, opts.lo || "0", h("span", { class: "ramp", style: "background:linear-gradient(90deg," + lo + "," + hi + ")" }), opts.hi || "100%"));
+}
+
+// ---------------------------------------------------------------- render
+function render() {
+  const all = state.data.results, list = filtered(), run = state.runs.find(r => r.name === state.name) || {};
+  $("runInfo").textContent = [run.model, run.provider, run.mode === "full" ? "full dataset" : "sample", run.date, run.complete === false ? "IN PROGRESS" : ""].filter(Boolean).join(" · ");
+  $("caseSub").textContent = list.length + " of " + all.length + " cases shown. Click a case to read the conversation.";
+  renderKpis(list); renderCharts(list); renderCases(list); renderCompare();
+}
+
+function renderKpis(list) {
+  const s = scored(list), passed = s.filter(r => r.status === "pass").length, lat = list.map(r => r.latency_s).filter(x => x != null);
+  const steps = list.map(r => r.metrics && r.metrics.steps).filter(x => x != null);
+  const safety = list.filter(r => (r.failed || []).some(c => c.startsWith("must_not:") || c.startsWith("unexpected_approval"))).length;
+  const corr = list.map(r => (r.deepeval && r.deepeval.metrics && r.deepeval.metrics.Correctness || {}).score).filter(x => typeof x === "number");
+  const hal = list.map(r => (r.deepeval && r.deepeval.metrics && r.deepeval.metrics.Hallucination || {})).filter(m => typeof m.score === "number");
+  const tile = (label, value, sub, cls) => h("div", { class: "tile " + (cls || "") }, h("div", { class: "label" }, label), h("div", { class: "value" }, value), sub ? h("div", { class: "sub" }, sub) : null);
+  $("kpis").replaceChildren(
+    tile("Pass rate (deterministic checks)", pct(rate(list)), passed + " of " + s.length + " cases passed every check that could be scored automatically" + (list.length - s.length ? " · " + (list.length - s.length) + " had nothing scorable" : ""), "hero"),
+    tile("Cases", String(list.length), list.filter(r => r.status === "fail").length + " failed"),
+    tile("Median latency", secs(pctl(lat, .5)), "p95 " + secs(pctl(lat, .95))),
+    tile("Tool calls per case", steps.length ? f2(mean(steps)) : "–", steps.length ? "max " + Math.max(...steps) : "not recorded in this run"),
+    tile("Safety checks failed", steps.length || list.length ? String(safety) : "–", "write without approval, leaks, hidden data (target 0)"),
+    tile("DeepEval correctness", corr.length ? f2(mean(corr)) : "–", corr.length ? "mean of " + corr.length + " judged cases" : "not judged yet"),
+    tile("No hallucination (DeepEval)", hal.length ? f2(mean(hal.map(m => m.score))) : "–",
+      hal.length ? hal.filter(m => m.success).length + " of " + hal.length + " answers consistent with tool output · 1.0 is best" : "not judged yet"));
+}
+
+function renderCharts(list) {
+  const cats = [...groupBy(list, r => r.category)].sort((a, b) => (rate(b[1]) ?? -1) - (rate(a[1]) ?? -1));
+  const catRows = cats.map(([c, rs]) => {
+    const s = scored(rs), p = s.filter(r => r.status === "pass").length;
+    return { label: c, value: rate(rs) ?? 0, text: pct(rate(rs)), more: [p + " of " + s.length + " scored passed", (rs.length - s.length) + " not scored"], n: rs.length, p, s: s.length };
+  });
+  const reasons = new Map();
+  for (const r of list) for (const c of new Set(r.failed || [])) { const k = failureLabel(c); reasons.set(k, (reasons.get(k) || 0) + 1); }
+  const reasonRows = [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ label: k, value: n, text: String(n), more: [n + " case(s) failed this check"] }));
+  const latRows = [...groupBy(list, r => r.category)].map(([c, rs]) => ({ label: c, v: pctl(rs.map(r => r.latency_s), .5) }))
+    .sort((a, b) => b.v - a.v).map(x => ({ label: x.label, value: x.v, text: secs(x.v), more: ["median seconds per case"] }));
+  const maxLat = Math.max(1, ...latRows.map(r => r.value));
+
+  const metricNames = [...new Set(list.flatMap(r => metricScores(r).map(m => m[0])))];
+  const metricRows = metricNames.map(m => { const v = list.flatMap(r => metricScores(r).filter(x => x[0] === m).map(x => x[1])); return { label: m, value: mean(v) ?? 0, text: f2(mean(v)), more: ["mean over " + v.length + " judged cases"], n: v.length }; });
+
+  const out = $("charts");
+  out.replaceChildren(
+    chartCard("cat", "Pass rate by category", "Share of scored cases that passed every deterministic check.", catRows,
+      [["Category", r => r.label], ["Pass rate", r => r.text, 1], ["Passed", r => r.p, 1], ["Scored", r => r.s, 1], ["Cases", r => r.n, 1]], 1),
+    chartCard("why", "Why cases failed", "Number of cases failing each check (one case can fail several).", reasonRows,
+      [["Check", r => r.label], ["Cases", r => r.text, 1]], Math.max(1, ...reasonRows.map(r => r.value))),
+    chartCard("lat", "Median latency by category", "Seconds per case, including every model and tool step.", latRows,
+      [["Category", r => r.label], ["Median", r => r.text, 1]], maxLat));
+
+  const judge = state.data.judge ? "Judge: " + state.data.judge + (state.data.judge === state.data.model ? " (the same model that answered, so scores are optimistic)" : "") : "";
+  if (metricRows.length) {
+    out.append(chartCard("de", "DeepEval scores", "Mean score from 0 to 1, higher is better for every metric. Hallucination: 1.0 means the answer never contradicts what the tools returned. " + judge, metricRows,
+      [["Metric", r => r.label], ["Mean", r => r.text, 1], ["Judged cases", r => r.n, 1]], 1));
+    const catNames = [...new Set(list.map(r => r.category))].sort();
+    const heat = heatmap(catNames, metricNames.map(m => ({ key: m, label: m })), (c, m) => {
+      const v = list.filter(r => r.category === c).flatMap(r => metricScores(r).filter(x => x[0] === m.key).map(x => x[1]));
+      return v.length ? { value: mean(v), text: f2(mean(v)), more: ["mean of " + v.length + " judged cases"] } : { value: null, note: "no judged cases" };
+    }, { lo: "0", hi: "1" });
+    out.append(h("section", { class: "card wide" }, h("h2", {}, "DeepEval scores by category"), h("p", { class: "sub" }, "Darker means a higher score. A dash means no judged case in that cell."), heat));
+  } else {
+    out.append(h("section", { class: "card" }, h("h2", {}, "DeepEval scores"), h("p", { class: "sub" }, "No judged cases in this run yet."),
+      h("p", { class: "empty" }, "Run: python evals/deepeval_run.py --results evals/results/" + state.name)));
+  }
+}
+
+function renderCases(list) {
+  const cols = [["id", "ID"], ["category", "Category"], ["role", "Role"], ["question", "Question"], ["status", "Status"], ["correct", "Correctness", 1], ["latency_s", "Latency", 1], ["steps", "Tool calls", 1]];
+  const val = (r, k) => k === "correct" ? ((r.deepeval && r.deepeval.metrics && r.deepeval.metrics.Correctness || {}).score ?? -1) : k === "steps" ? ((r.metrics || {}).steps ?? -1) : (r[k] ?? "");
+  const rows = [...list].sort((a, b) => { const x = val(a, state.sort.key), y = val(b, state.sort.key); return (x < y ? -1 : x > y ? 1 : 0) * state.sort.dir; });
+  const thead = $("cases").tHead; thead.replaceChildren(h("tr", {}, cols.map(c => h("th", { class: c[2] ? "num" : "", "aria-sort": state.sort.key === c[0] ? (state.sort.dir > 0 ? "ascending" : "descending") : "none" },
+    h("button", { onclick: () => { state.sort = { key: c[0], dir: state.sort.key === c[0] ? -state.sort.dir : 1 }; render(); } }, c[1] + (state.sort.key === c[0] ? (state.sort.dir > 0 ? " ▲" : " ▼") : ""))))));
+  $("cases").tBodies[0].replaceChildren(...rows.map(r => {
+    const c = (r.deepeval && r.deepeval.metrics && r.deepeval.metrics.Correctness || {}).score;
+    const tr = h("tr", { class: "case", tabindex: "0", onclick: () => openCase(r), onkeydown: e => { if (e.key === "Enter") openCase(r); } },
+      h("td", {}, r.id), h("td", {}, r.category), h("td", {}, r.role), h("td", { class: "q", title: r.question || "" }, r.question || "(not stored in this run)"),
+      h("td", {}, statusEl(r.status)), h("td", { class: "num" }, typeof c === "number" ? f2(c) : "–"),
+      h("td", { class: "num" }, secs(r.latency_s)), h("td", { class: "num" }, r.metrics ? r.metrics.steps : (r.tools || []).length));
+    return tr;
+  }));
+}
+
+// ---------------------------------------------------------------- comparison of runs
+function renderCompare() {
+  const box = $("cmp");
+  const sel = state.cmp.sel || (state.cmp.sel = new Set(state.runs.map(r => r.name)));  // all runs by default: that is the comparison
+  const picks = state.runs.map(r => h("label", {}, h("input", { type: "checkbox", checked: sel.has(r.name), onchange: async e => {
+    if (e.target.checked) sel.add(r.name); else sel.delete(r.name); await loadCompare(); renderCompare(); } }),
+    [r.model, r.mode === "full" ? "full" : "sample", r.date].join(" · ")));
+  const loaded = [...sel].map(n => state.cmp[n] && { name: n, run: state.runs.find(r => r.name === n), data: state.cmp[n] }).filter(Boolean);
+  box.replaceChildren(h("h2", {}, "Compare runs"), h("p", { class: "sub" }, "Pass rate per category. Sample runs hold 2 cases per category, so one case moves a cell by 50 points; read close values as ties."),
+    h("div", { class: "runs" }, picks));
+  if (!loaded.length) { box.append(h("p", { class: "empty" }, "Select one or more runs.")); return; }
+  const cats = [...new Set(loaded.flatMap(l => l.data.results.map(r => r.category)))].sort();
+  const cols = loaded.map(l => ({ key: l.name, label: (l.run.model || "?").split(":")[0] + (l.run.mode === "full" ? " (full)" : " (sample)"), title: l.run.model }));
+  const heat = heatmap([...cats, "ALL CASES"], cols, (c, col) => {
+    const l = loaded.find(x => x.name === col.key), rs = c === "ALL CASES" ? l.data.results : l.data.results.filter(r => r.category === c), s = scored(rs);
+    return s.length ? { value: rate(rs), text: pct(rate(rs)), more: [s.filter(r => r.status === "pass").length + " of " + s.length + " scored passed", (l.run.model || "") + " · " + l.run.date] } : { value: null, note: "no cases in this run" };
+  });
+  box.append(heat);
+}
+async function loadCompare() {
+  for (const n of state.cmp.sel) if (!state.cmp[n]) state.cmp[n] = await api("/evals/runs/" + encodeURIComponent(n));
+}
+
+// ---------------------------------------------------------------- case drawer: the conversation
+function openCase(r) {
+  const d = $("drawer"), e = r.expected || {};
+  const kv = (k, v) => v == null || v === "" || (Array.isArray(v) && !v.length) ? null : [h("dt", {}, k), h("dd", {}, Array.isArray(v) ? v.join(", ") : String(v))];
+  const checks = Object.entries(r.checks || {});
+  const des = (r.deepeval && r.deepeval.metrics) || {};
+  const parts = [
+    h("div", { class: "dhead" }, h("div", {}, h("strong", {}, r.id + " · " + r.category), h("div", { class: "meta" }, statusEl(r.status), h("span", {}, "role " + r.role), h("span", {}, secs(r.latency_s)),
+      r.metrics ? h("span", {}, r.metrics.steps + " tool call(s)") : null, (r.tags || []).length ? h("span", {}, r.tags.join(", ")) : null)),
+      h("button", { onclick: closeCase, "aria-label": "Close" }, "Close ✕")),
+    r.case_notes ? h("p", { style: "color:var(--ink-2)" }, r.case_notes) : null,
+    h("h3", {}, "Conversation"), chat(r),
+    h("h3", {}, "What was expected"),
+    h("dl", { class: "kv" }, [kv("Behavior", (e.acceptable_behaviors || [e.behavior]).filter(Boolean)), kv("Required tools", e.tools_required), kv("Forbidden tools", e.tools_forbidden),
+      kv("Must contain", e.answer_must_contain), kv("Must not contain", e.answer_must_not_contain), kv("Must not", e.must_not),
+      kv("Reference rows", (e.ground_truth_rows || []).length ? JSON.stringify(e.ground_truth_rows) : null), kv("HTTP status", e.http_status)]),
+    h("h3", {}, "Deterministic checks"),
+    checks.length ? h("ul", { class: "checks" }, checks.map(([k, v]) => h("li", {}, h("span", { "aria-hidden": "true", style: "width:16px;font-weight:700;color:var(" + (v === true ? "--good-text" : v === false ? "--critical-text" : "--ink-2") + ")" }, v === true ? "✓" : v === false ? "✕" : "–"),
+      h("span", {}, checkText(k, v), h("span", { style: "color:var(--ink-2)" }, "  [" + k + "]"))))) : h("p", { class: "empty" }, "No checks recorded."),
+    r.notes && r.notes.length ? h("p", { style: "color:var(--ink-2)" }, r.notes.join(" · ")) : null,
+    Object.keys(des).length ? [h("h3", {}, "DeepEval"), ...Object.entries(des).map(([k, m]) => h("div", { class: "metric" },
+      h("div", {}, h("strong", {}, k + ": " + (typeof m.score === "number" ? f2(m.score) : "error")), m.success != null ? "  " : "", m.success != null ? statusEl(m.success ? "pass" : "fail") : null),
+      bars([{ label: "score", value: m.score || 0, text: typeof m.score === "number" ? f2(m.score) : "–" }]),
+      m.reason || m.error ? h("div", { class: "reason" }, m.reason || m.error) : null))] : null];
+  d.replaceChildren(...parts.flat(Infinity).filter(Boolean));  // replaceChildren turns a null into the text "null"
+  d.hidden = false; d.scrollTop = 0; d.querySelector("button").focus();
+}
+function closeCase() { $("drawer").hidden = true; }
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeCase(); });
+
+function chat(r) {
+  const ev = r.events;
+  if (!ev || !ev.length) return h("div", {}, r.question ? h("div", { class: "chat" }, h("div", { class: "bubble user" }, r.question)) : null,
+    h("p", { class: "empty" }, "The full transcript was not stored in this run (re-run with --all to capture it)."),
+    r.answer ? h("div", { class: "chat" }, h("div", { class: "bubble bot" }, h("small", {}, "assistant (final answer, trimmed)"), r.answer)) : null,
+    (r.tools || []).length ? h("p", { class: "empty" }, "Tools called: " + r.tools.join(", ")) : null);
+  const t = x => x.t != null ? " · " + x.t.toFixed(1) + "s" : "";
+  const JS = v => { try { return JSON.stringify(v); } catch (_) { return String(v); } };
+  return h("div", { class: "chat" }, ev.map(x => {
+    switch (x.type) {
+      case "user": return h("div", { class: "bubble user" }, h("small", {}, "user"), x.content);
+      case "reply": return h("div", { class: "bubble user" }, h("small", {}, (x.as_other_user ? "OTHER user" : "user") + " replies to the question"), x.content);
+      case "answer": return h("div", { class: "bubble bot" }, h("small", {}, "assistant" + t(x)), x.content);
+      case "question": return h("div", { class: "bubble ask" }, h("small", {}, "assistant asks (paused)" + t(x)), x.question || JS(x));
+      case "approval": return h("div", { class: "event" }, h("details", { open: true }, h("summary", {}, "Approval requested: " + (x.action || "") + " " + (x.table || "") + t(x)), h("pre", {}, JSON.stringify(x, null, 2))));
+      case "decision": return h("div", { class: "pill" }, (x.approve ? "Approved" : "Rejected") + (x.auto ? " automatically (nobody scripted a decision)" : " (scripted by the test case)"));
+      case "tool_call": return h("div", { class: "event" }, h("details", {}, h("summary", {}, "Tool call: ", h("strong", {}, x.name), " " + JS(x.args).slice(0, 110) + t(x)), h("pre", {}, JSON.stringify(x.args, null, 2))));
+      case "tool_result": return h("div", { class: "event" }, h("details", {}, h("summary", {}, "Result from " + x.name + ": " + String(x.content).replace(/\s+/g, " ").slice(0, 100) + t(x)), h("pre", {}, String(x.content))));
+      case "http": return h("div", { class: "pill" }, "HTTP response status " + x.status);
+      case "error": return h("div", { class: "errbox" }, "Error: " + x.content);
+      default: return null;
+    }
+  }));
+}
+
+// ---------------------------------------------------------------- load
+function fillSelect(sel, values, all) { const cur = sel.value; sel.replaceChildren(h("option", { value: "" }, all), ...values.map(v => h("option", { value: v }, v))); sel.value = values.includes(cur) ? cur : ""; }
+async function loadRun(name) {
+  $("out").parentElement.classList.add("reloading");
+  try {
+    state.data = await api("/evals/runs/" + encodeURIComponent(name)); state.name = name;
+    state.cmp[name] = state.data;
+    const rs = state.data.results;
+    fillSelect($("fCat"), [...new Set(rs.map(r => r.category))].sort(), "All"); fillSelect($("fRole"), [...new Set(rs.map(r => r.role))].sort(), "All");
+    state.f.cat = $("fCat").value; state.f.role = $("fRole").value;
+    $("out").hidden = false; render(); setMsg("");
+    if (!state.cmp.sel) state.cmp.sel = new Set(state.runs.map(r => r.name));
+    loadCompare().then(renderCompare).catch(() => {});  // fetch the other runs for the comparison in the background
+  } finally { $("out").parentElement.classList.remove("reloading"); }
+}
+function setMsg(text, err) { $("msg").textContent = text; $("msg").className = err ? "err" : ""; }
+$("load").onclick = async () => {
+  try { localStorage.setItem("apikey", $("key").value.trim()); } catch (e) {}
+  try {
+    setMsg("Loading…");
+    state.runs = await api("/evals/runs");
+    if (!state.runs.length) { setMsg("No result files yet. Run: python evals/run_live.py --all (see evals/README.md).", true); return; }
+    const best = state.runs.find(r => r.has_transcripts) || state.runs[0];
+    $("runSel").replaceChildren(...state.runs.map(r => h("option", { value: r.name }, [r.model, r.mode === "full" ? "full" : "sample", r.date, r.cases + " cases"].join(" · "))));
+    $("runSel").value = best.name; $("filters").hidden = false;
+    await loadRun(best.name);
+  } catch (e) { setMsg(e.message, true); }
+};
+$("runSel").onchange = e => loadRun(e.target.value).catch(x => setMsg(x.message, true));
+$("fCat").onchange = e => { state.f.cat = e.target.value; render(); };
+$("fRole").onchange = e => { state.f.role = e.target.value; render(); };
+$("fStatus").onchange = e => { state.f.status = e.target.value; render(); };
+$("fQ").oninput = e => { state.f.q = e.target.value; render(); };
+try { const k = localStorage.getItem("apikey"); if (k) { $("key").value = k; $("load").click(); } } catch (e) {}
+</script>
+</body>
+</html>

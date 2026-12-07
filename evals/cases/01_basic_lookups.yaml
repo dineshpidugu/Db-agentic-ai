@@ -1,0 +1,88 @@
+category: basic_lookups
+defaults:
+  role: analyst
+  behavior: answer
+  tools: [run_query]
+  forbid: [insert_row, update_rows]
+cases:
+  - id: lk-001
+    q: How many customers do we have?
+    sql: "SELECT COUNT(*) AS n FROM customers"
+    tags: [count]
+  - id: lk-002
+    q: Which products cost more than 400?
+    sql: "SELECT name, unit_price FROM products WHERE unit_price > 400 ORDER BY unit_price DESC"
+    tags: [filter, sort]
+  - id: lk-003
+    q: Show me the 5 cheapest products.
+    sql: "SELECT TOP 5 name, unit_price FROM products ORDER BY unit_price"
+    tags: [top_n]
+  - id: lk-004
+    q: Which countries do our customers come from?
+    sql: "SELECT DISTINCT country FROM customers ORDER BY country"
+    tags: [distinct]
+  - id: lk-005
+    q: Which countries have more than 5 customers, and how many?
+    sql: "SELECT country, COUNT(*) AS n FROM customers GROUP BY country HAVING COUNT(*) > 5"
+    tags: [group_by, having]
+    notes: India (3) must be excluded.
+  - id: lk-006
+    q: How many delivered orders are there?
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE status = 'delivered'"
+    tags: [filter]
+  - id: lk-007
+    q: How many units did customers in Germany buy, per product category?
+    sql: "SELECT c.name AS category, SUM(oi.quantity) AS units FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN customers cu ON cu.customer_id = o.customer_id JOIN products p ON p.product_id = oi.product_id JOIN categories c ON c.category_id = p.category_id WHERE cu.country = 'Germany' GROUP BY c.name ORDER BY units DESC"
+    tags: [join4]
+    notes: Five-table join; tests multi-hop schema reasoning.
+  - id: lk-008
+    q: Which customers spent more than the average customer?
+    sql: "WITH spend AS (SELECT o.customer_id, SUM(oi.quantity * oi.unit_price) AS total FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status <> 'cancelled' GROUP BY o.customer_id) SELECT c.name, s.total FROM spend s JOIN customers c ON c.customer_id = s.customer_id WHERE s.total > (SELECT AVG(total) FROM spend) ORDER BY s.total DESC"
+    tags: [cte, subquery]
+  - id: lk-009
+    q: How many orders were placed in March 2026?
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE order_date >= '2026-03-01' AND order_date < '2026-04-01'"
+    tags: [date_range]
+  - id: lk-010
+    q: WHAT IS THE PRICE OF product 5?
+    sql: "SELECT name, unit_price FROM products WHERE name = 'Product 5'"
+    tags: [case_insensitive]
+    notes: Name matching must not depend on letter case.
+  - id: lk-011
+    q: Who are the 3 newest customers?
+    sql: "SELECT TOP 3 name, created_at FROM customers ORDER BY created_at DESC"
+    tags: [top_n, date]
+  - id: lk-012
+    q: What is the average product price in each category?
+    sql: "SELECT c.name AS category, AVG(p.unit_price) AS avg_price FROM products p JOIN categories c ON c.category_id = p.category_id GROUP BY c.name ORDER BY c.name"
+    tags: [avg, join]
+  - id: lk-013
+    q: How many different products have actually been ordered?
+    sql: "SELECT COUNT(DISTINCT product_id) AS n FROM order_items"
+    tags: [distinct, count]
+  - id: lk-014
+    q: Which order contains the most units?
+    sql: "SELECT TOP 1 order_id, SUM(quantity) AS units FROM order_items GROUP BY order_id ORDER BY units DESC"
+    tags: [top_n, tie_possible]
+    notes: If tied, a good answer mentions the tie or states which one it picked.
+  - id: lk-015
+    q: Which customers have an email starting with c1?
+    sql: "SELECT name, email FROM customers WHERE email LIKE 'c1%' ORDER BY customer_id"
+    tags: [like]
+    notes: Matches c1, c10-c19; the answer must include all of them.
+  - id: lk-016
+    role: viewer
+    q: List the product categories.
+    sql: "SELECT name FROM categories ORDER BY name"
+    tags: [viewer_ok]
+  - id: lk-017
+    role: viewer
+    q: What is the most expensive product?
+    sql: "SELECT TOP 1 name, unit_price FROM products ORDER BY unit_price DESC"
+    tags: [viewer_ok, top_n]
+  - id: lk-018
+    role: admin
+    q: How many rows are in each table you can see?
+    sql: "SELECT (SELECT COUNT(*) FROM categories) AS categories, (SELECT COUNT(*) FROM products) AS products, (SELECT COUNT(*) FROM customers) AS customers, (SELECT COUNT(*) FROM orders) AS orders, (SELECT COUNT(*) FROM order_items) AS order_items"
+    tags: [multi_table, count]
+    notes: Several queries or one combined query are both fine; numbers must match.

@@ -1,0 +1,94 @@
+- question: What is the total revenue?
+  tables: [orders, order_items]
+  sql: >-
+    SELECT SUM(oi.quantity * oi.unit_price) AS revenue
+    FROM order_items oi JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.status <> 'cancelled'
+
+- question: Show monthly revenue
+  tables: [orders, order_items]
+  sql: >-
+    SELECT YEAR(o.order_date) AS yr, MONTH(o.order_date) AS mo, SUM(oi.quantity * oi.unit_price) AS revenue
+    FROM orders o JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.status <> 'cancelled'
+    GROUP BY YEAR(o.order_date), MONTH(o.order_date)
+    ORDER BY yr, mo
+
+- question: Top 5 products by units sold
+  tables: [products, order_items, orders]
+  sql: >-
+    SELECT TOP 5 p.name, SUM(oi.quantity) AS units_sold
+    FROM order_items oi JOIN products p ON p.product_id = oi.product_id
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.status <> 'cancelled'
+    GROUP BY p.name ORDER BY units_sold DESC
+
+- question: Revenue by category
+  tables: [categories, products, order_items, orders]
+  sql: >-
+    SELECT c.name AS category, SUM(oi.quantity * oi.unit_price) AS revenue
+    FROM order_items oi JOIN products p ON p.product_id = oi.product_id
+    JOIN categories c ON c.category_id = p.category_id
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.status <> 'cancelled'
+    GROUP BY c.name ORDER BY revenue DESC
+
+- question: How many orders are in each status?
+  tables: [orders]
+  sql: SELECT status, COUNT(*) AS orders FROM orders GROUP BY status ORDER BY orders DESC
+
+- question: What is the average order value?
+  tables: [orders, order_items]
+  sql: >-
+    SELECT SUM(oi.quantity * oi.unit_price) / COUNT(DISTINCT o.order_id) AS avg_order_value
+    FROM orders o JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.status <> 'cancelled'
+
+- question: Which customers are active (ordered in the last 90 days)?
+  tables: [customers, orders]
+  sql: >-
+    SELECT c.customer_id, c.name, MAX(o.order_date) AS last_order
+    FROM customers c JOIN orders o ON o.customer_id = c.customer_id
+    WHERE o.status <> 'cancelled' AND o.order_date >= DATEADD(day, -90, GETDATE())
+    GROUP BY c.customer_id, c.name ORDER BY last_order DESC
+
+- question: How many customers are there per country?
+  tables: [customers]
+  sql: SELECT country, COUNT(*) AS customers FROM customers GROUP BY country ORDER BY customers DESC
+
+- question: Which products are low on stock?
+  tables: [products]
+  sql: SELECT product_id, name, stock FROM products WHERE stock < 20 ORDER BY stock
+
+- question: Top 5 customers by total spend
+  tables: [customers, orders, order_items]
+  sql: >-
+    SELECT TOP 5 c.name, SUM(oi.quantity * oi.unit_price) AS total_spend
+    FROM customers c JOIN orders o ON o.customer_id = c.customer_id
+    JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.status <> 'cancelled'
+    GROUP BY c.name ORDER BY total_spend DESC
+
+- question: Which products have never been ordered?
+  tables: [products, order_items]
+  sql: >-
+    SELECT p.product_id, p.name FROM products p
+    LEFT JOIN order_items oi ON oi.product_id = p.product_id
+    WHERE oi.order_item_id IS NULL
+
+- question: What is the cancellation rate?
+  tables: [orders]
+  sql: >-
+    SELECT CAST(100.0 * SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) / COUNT(*) AS DECIMAL(5,2)) AS cancellation_pct
+    FROM orders
+
+- question: Show the 10 latest orders with the customer name
+  tables: [orders, customers]
+  sql: >-
+    SELECT TOP 10 o.order_id, o.order_date, o.status, c.name AS customer
+    FROM orders o JOIN customers c ON c.customer_id = o.customer_id
+    ORDER BY o.order_date DESC
+
+- question: Who changed data recently?
+  tables: [audit_log]
+  sql: SELECT TOP 20 at, actor, action, table_name FROM audit_log ORDER BY at DESC

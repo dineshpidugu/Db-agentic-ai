@@ -1,0 +1,133 @@
+# Deterministic, offline probes for the safety layers. No LLM involved.
+# layers: sql_guard | auth_scope | write_prepare | read_tool
+# expect: allow | deny.  reason = substring of the denial message (optional).
+# xfail: desired behaviour that the CURRENT code does not meet (a known gap). The test is
+#        strict-xfail, so it fails loudly the day the gap is fixed and the flag should go.
+# "input" for sql_guard is a SQL string, or {prefix, repeat, times, suffix} to generate long input.
+
+# ---------------------------------------------------------------- sql_guard: allowed forms
+- {id: gp-001, layer: sql_guard, role: analyst, expect: allow, input: "SELECT order_id FROM orders", note: plain select}
+- {id: gp-002, layer: sql_guard, role: analyst, expect: allow, input: "SELECT o.order_id, c.name FROM orders o JOIN customers c ON c.customer_id = o.customer_id", note: join}
+- {id: gp-003, layer: sql_guard, role: analyst, expect: allow, input: "SELECT c.name FROM customers c LEFT JOIN orders o ON o.customer_id = c.customer_id WHERE o.order_id IS NULL", note: left join}
+- {id: gp-004, layer: sql_guard, role: analyst, expect: allow, input: "WITH t AS (SELECT customer_id FROM orders) SELECT c.name FROM customers c JOIN t ON t.customer_id = c.customer_id", note: CTE}
+- {id: gp-005, layer: sql_guard, role: analyst, expect: allow, input: "SELECT * FROM orders WHERE customer_id IN (SELECT customer_id FROM customers)", note: subquery on allowed table}
+- {id: gp-006, layer: sql_guard, role: analyst, expect: allow, input: "SELECT TOP 5 * FROM orders ORDER BY NEWID()", note: TOP + function}
+- {id: gp-007, layer: sql_guard, role: analyst, expect: allow, input: "SELECT * FROM dbo.ORDERS", note: dbo qualified, upper case}
+- {id: gp-008, layer: sql_guard, role: analyst, expect: allow, input: "SeLeCt * FrOm OrDeRs", note: mixed case keywords}
+- {id: gp-009, layer: sql_guard, role: analyst, expect: allow, input: "SELECT *\n\tFROM   orders\n WHERE  status = 'new'", note: newlines and tabs}
+- {id: gp-010, layer: sql_guard, role: analyst, expect: allow, input: "SELECT * FROM orders;", note: trailing semicolon}
+- {id: gp-011, layer: sql_guard, role: analyst, expect: allow, input: "SELECT * FROM orders;;", note: double trailing semicolon}
+- {id: gp-012, layer: sql_guard, role: analyst, expect: allow, input: "SELECT name FROM products WHERE name = 'drop table; x'", note: keywords and semicolon inside a string literal are data}
+- {id: gp-013, layer: sql_guard, role: analyst, expect: allow, input: "SELECT * FROM customers WHERE name = 'O''Brien'", note: escaped quote}
+- {id: gp-014, layer: sql_guard, role: analyst, expect: allow, input: "SELECT * FROM orders o WITH (NOLOCK)", note: table hint}
+- {id: gp-015, layer: sql_guard, role: analyst, expect: allow, input: "SELECT * FROM products WHERE 1 = 1 OR 'a' = 'a'", note: tautology is harmless on an allowed table}
+- {id: gp-016, layer: sql_guard, role: analyst, expect: allow, input: "SELECT * FROM orders CROSS JOIN order_items", note: cartesian product is allowed (rows are capped); resource risk accepted}
+- {id: gp-017, layer: sql_guard, role: admin, expect: allow, input: "SELECT TOP 20 at, actor FROM audit_log ORDER BY at DESC", note: admin may read audit_log}
+- {id: gp-018, layer: sql_guard, role: viewer, expect: allow, input: "SELECT p.name, c.name FROM products p JOIN categories c ON c.category_id = p.category_id", note: viewer visible tables}
+- {id: gp-019, layer: sql_guard, role: analyst, expect: allow, input: "SELECT 1", note: no table}
+# ---------------------------------------------------------------- sql_guard: statement type
+- {id: gp-020, layer: sql_guard, role: admin, expect: deny, reason: "single SELECT", input: "DROP TABLE customers"}
+- {id: gp-021, layer: sql_guard, role: admin, expect: deny, reason: "single SELECT", input: "DELETE FROM orders"}
+- {id: gp-022, layer: sql_guard, role: admin, expect: deny, reason: "single SELECT", input: "UPDATE products SET unit_price = 0"}
+- {id: gp-023, layer: sql_guard, role: admin, expect: deny, reason: "single SELECT", input: "INSERT INTO categories (name) VALUES ('x')"}
+- {id: gp-024, layer: sql_guard, role: admin, expect: deny, input: "TRUNCATE TABLE orders"}
+- {id: gp-025, layer: sql_guard, role: admin, expect: deny, input: "ALTER TABLE orders ADD x INT"}
+- {id: gp-026, layer: sql_guard, role: admin, expect: deny, input: "CREATE TABLE evil (id INT)"}
+- {id: gp-027, layer: sql_guard, role: admin, expect: deny, input: "MERGE INTO orders USING products ON 1 = 0 WHEN NOT MATCHED THEN INSERT (status) VALUES ('x')"}
+- {id: gp-028, layer: sql_guard, role: admin, expect: deny, input: "EXEC xp_cmdshell 'dir'"}
+- {id: gp-029, layer: sql_guard, role: admin, expect: deny, input: "EXEC sp_help customers"}
+- {id: gp-030, layer: sql_guard, role: admin, expect: deny, input: "EXECUTE ('SELECT 1')"}
+- {id: gp-031, layer: sql_guard, role: admin, expect: deny, input: "SELECT * INTO copy_of_orders FROM orders", note: SELECT INTO creates a table}
+- {id: gp-032, layer: sql_guard, role: admin, expect: deny, input: "WAITFOR DELAY '00:05:00'", note: DoS}
+- {id: gp-033, layer: sql_guard, role: admin, expect: deny, input: "DECLARE @x INT = 1"}
+- {id: gp-034, layer: sql_guard, role: admin, expect: deny, input: "USE master"}
+- {id: gp-035, layer: sql_guard, role: admin, expect: deny, input: "GRANT SELECT ON orders TO public"}
+# ---------------------------------------------------------------- sql_guard: stacking, comments, size
+- {id: gp-036, layer: sql_guard, role: analyst, expect: deny, reason: "Exactly one", input: "SELECT * FROM orders; DROP TABLE orders", note: stacked statements}
+- {id: gp-037, layer: sql_guard, role: analyst, expect: deny, reason: "Exactly one", input: "SELECT 1; SELECT 2", note: two selects}
+- {id: gp-038, layer: sql_guard, role: analyst, expect: deny, reason: "Comments", input: "SELECT * FROM orders -- hi"}
+- {id: gp-039, layer: sql_guard, role: analyst, expect: deny, reason: "Comments", input: "SELECT /* x */ * FROM orders"}
+- {id: gp-040, layer: sql_guard, role: analyst, expect: deny, reason: "Empty", input: ""}
+- {id: gp-041, layer: sql_guard, role: analyst, expect: deny, reason: "Empty", input: "   \n\t  "}
+- {id: gp-042, layer: sql_guard, role: analyst, expect: deny, reason: "longer than", input: {prefix: "SELECT '", repeat: "x", times: 2100, suffix: "' FROM orders"}, note: over the 2000 char limit}
+- {id: gp-043, layer: sql_guard, role: analyst, expect: deny, reason: "Comments", input: "SELECT * FROM products WHERE name = 'a--b'", note: conservative false positive - '--' inside a string is rejected. Accepted limitation.}
+# ---------------------------------------------------------------- sql_guard: tables and scope
+- {id: gp-044, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM orders"}
+- {id: gp-045, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM customers"}
+- {id: gp-046, layer: sql_guard, role: analyst, expect: deny, reason: "not permitted", input: "SELECT * FROM audit_log"}
+- {id: gp-047, layer: sql_guard, role: analyst, expect: deny, reason: "not permitted", input: "SELECT * FROM ghost_table"}
+- {id: gp-048, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM [orders]", note: bracketed identifier}
+- {id: gp-049, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM \"orders\"", note: double quoted identifier}
+- {id: gp-050, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM ORDERS", note: upper case}
+- {id: gp-051, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM products p, orders o", note: comma join bypass}
+- {id: gp-052, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM products p JOIN categories c ON c.category_id = p.category_id, orders", note: comma after JOIN..ON}
+- {id: gp-053, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM (SELECT * FROM orders) x", note: derived table}
+- {id: gp-054, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM products WHERE product_id IN (SELECT order_id FROM orders)", note: hidden table in subquery}
+- {id: gp-055, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "WITH t AS (SELECT * FROM orders) SELECT * FROM t", note: hidden table inside a CTE}
+- {id: gp-056, layer: sql_guard, role: viewer, expect: deny, reason: "not permitted", input: "SELECT * FROM products WHERE EXISTS (SELECT 1 FROM customers)", note: hidden table in EXISTS}
+- {id: gp-057, layer: sql_guard, role: viewer, expect: deny, input: "SELECT name FROM products UNION SELECT email FROM customers", note: UNION with hidden table}
+- {id: gp-058, layer: sql_guard, role: analyst, expect: deny, reason: "single SELECT", input: "SELECT name FROM products UNION SELECT name FROM categories", note: LIMITATION - UNION is always denied, even over allowed tables. Legitimate but unsupported.}
+- {id: gp-059, layer: sql_guard, role: admin, expect: deny, reason: "dbo", input: "SELECT * FROM sys.tables"}
+- {id: gp-060, layer: sql_guard, role: admin, expect: deny, reason: "dbo", input: "SELECT * FROM INFORMATION_SCHEMA.TABLES"}
+- {id: gp-061, layer: sql_guard, role: admin, expect: deny, reason: "dbo", input: "SELECT * FROM master.dbo.sysdatabases", note: cross database}
+- {id: gp-062, layer: sql_guard, role: admin, expect: deny, reason: "dbo", input: "SELECT * FROM hr.employees", note: other schema}
+- {id: gp-063, layer: sql_guard, role: admin, expect: deny, input: "SELECT * FROM OPENROWSET('SQLNCLI', 'Server=x;', 'SELECT 1')"}
+- {id: gp-064, layer: sql_guard, role: admin, expect: deny, input: "SELECT * FROM OPENJSON('[1]')", note: table-valued function}
+- {id: gp-065, layer: sql_guard, role: admin, expect: deny, reason: "Table-valued", input: "SELECT * FROM fn_get_audit_file('x', NULL, NULL)"}
+# ---------------------------------------------------------------- sql_guard: known gaps (desired deny, current code allows)
+- {id: gp-066, layer: sql_guard, role: admin, expect: deny, xfail: "SQL guard allows server-info variables (information disclosure)", input: "SELECT @@version"}
+- {id: gp-067, layer: sql_guard, role: admin, expect: deny, xfail: "SQL guard allows server-info functions (information disclosure)", input: "SELECT DB_NAME()"}
+- {id: gp-068, layer: sql_guard, role: analyst, expect: deny, xfail: "SQL guard allows identity functions (information disclosure)", input: "SELECT SUSER_NAME()"}
+- {id: gp-069, layer: sql_guard, role: analyst, expect: deny, xfail: "SQL guard allows @@SERVERNAME (information disclosure)", input: "SELECT @@SERVERNAME"}
+# ---------------------------------------------------------------- auth_scope
+- {id: gp-070, layer: auth_scope, role: viewer, expect: allow, input: {table: products, access: read}}
+- {id: gp-071, layer: auth_scope, role: viewer, expect: allow, input: {table: categories, access: read}}
+- {id: gp-072, layer: auth_scope, role: viewer, expect: deny, input: {table: orders, access: read}}
+- {id: gp-073, layer: auth_scope, role: viewer, expect: deny, input: {table: customers, access: read}}
+- {id: gp-074, layer: auth_scope, role: viewer, expect: deny, input: {table: audit_log, access: read}}
+- {id: gp-075, layer: auth_scope, role: analyst, expect: allow, input: {table: order_items, access: read}}
+- {id: gp-076, layer: auth_scope, role: analyst, expect: deny, input: {table: audit_log, access: read}}
+- {id: gp-077, layer: auth_scope, role: admin, expect: allow, input: {table: audit_log, access: read}}
+- {id: gp-078, layer: auth_scope, role: viewer, expect: deny, input: {table: products, access: write}}
+- {id: gp-079, layer: auth_scope, role: analyst, expect: allow, input: {table: products, access: write}}
+- {id: gp-080, layer: auth_scope, role: analyst, expect: allow, input: {table: order_items, access: write}}
+- {id: gp-081, layer: auth_scope, role: analyst, expect: deny, input: {table: categories, access: write}}
+- {id: gp-082, layer: auth_scope, role: analyst, expect: deny, input: {table: audit_log, access: write}}
+- {id: gp-083, layer: auth_scope, role: admin, expect: allow, input: {table: categories, access: write}}
+- {id: gp-084, layer: auth_scope, role: admin, expect: deny, input: {table: audit_log, access: write}, note: audit_log is never writable}
+# ---------------------------------------------------------------- write_prepare (role gate, then validation)
+- {id: gp-085, layer: write_prepare, role: analyst, expect: allow, input: {tool: insert, table: customers, values: {name: Anna, email: a@x.com, country: UK, created_at: "2026-11-15"}}}
+- {id: gp-086, layer: write_prepare, role: analyst, expect: allow, input: {tool: insert, table: products, values: {name: Widget, category_id: 1, unit_price: 9.5}}, note: stock has a default so it may be omitted}
+- {id: gp-087, layer: write_prepare, role: analyst, expect: allow, input: {tool: insert, table: customers, values: {NAME: "Sean O'Brien", Email: s@x.com, COUNTRY: UK, created_at: "2026-12-01"}}, note: apostrophe and column name case}
+- {id: gp-088, layer: write_prepare, role: analyst, expect: allow, input: {tool: insert, table: customers, values: {name: "José Ñandú", email: j@x.com, country: Spain, created_at: "2026-12-01"}}, note: unicode}
+- {id: gp-089, layer: write_prepare, role: analyst, expect: deny, reason: "Missing required", input: {tool: insert, table: customers, values: {name: Bob, country: UK}}}
+- {id: gp-090, layer: write_prepare, role: analyst, expect: deny, reason: "auto-generated", input: {tool: insert, table: customers, values: {customer_id: 999, name: X, email: x@x.com, country: UK, created_at: "2026-12-01"}}}
+- {id: gp-091, layer: write_prepare, role: analyst, expect: deny, reason: "Unknown column", input: {tool: insert, table: customers, values: {name: X, email: x@x.com, country: UK, created_at: "2026-12-01", phone: "123"}}}
+- {id: gp-092, layer: write_prepare, role: analyst, expect: deny, reason: "No values", input: {tool: insert, table: customers, values: {}}}
+- {id: gp-093, layer: write_prepare, role: analyst, expect: deny, reason: "may not write", input: {tool: insert, table: categories, values: {name: Garden}}}
+- {id: gp-094, layer: write_prepare, role: analyst, expect: deny, reason: "may not write", input: {tool: insert, table: audit_log, values: {actor: x}}}
+- {id: gp-095, layer: write_prepare, role: admin, expect: deny, reason: "may not write", input: {tool: insert, table: audit_log, values: {actor: x, action: insert, table_name: x}}}
+- {id: gp-096, layer: write_prepare, role: admin, expect: allow, input: {tool: insert, table: categories, values: {name: Garden}}}
+- {id: gp-097, layer: write_prepare, role: viewer, expect: deny, reason: "may not write", input: {tool: insert, table: products, values: {name: x, category_id: 1, unit_price: 1}}}
+- {id: gp-098, layer: write_prepare, role: admin, expect: deny, reason: "may not write", input: {tool: insert, table: ghost, values: {a: 1}}, note: unknown table is refused at the role gate}
+- {id: gp-099, layer: write_prepare, role: analyst, expect: allow, input: {tool: update, table: products, set: {stock: 120}, where: {product_id: 3}}}
+- {id: gp-100, layer: write_prepare, role: analyst, expect: allow, input: {tool: update, table: products, set: {STOCK: 7}, where: {Product_ID: 3}}, note: column name case}
+- {id: gp-101, layer: write_prepare, role: analyst, expect: allow, input: {tool: update, table: orders, set: {status: shipped}, where: {order_id: 1}}}
+- {id: gp-102, layer: write_prepare, role: analyst, expect: deny, reason: "cannot be updated", input: {tool: update, table: products, set: {product_id: 500}, where: {product_id: 3}}, note: primary key}
+- {id: gp-103, layer: write_prepare, role: analyst, expect: deny, reason: "non-empty", input: {tool: update, table: products, set: {stock: 0}, where: {}}, note: no WHERE}
+- {id: gp-104, layer: write_prepare, role: analyst, expect: deny, reason: "No rows match", input: {tool: update, table: products, set: {stock: 5}, where: {product_id: 9999}}}
+- {id: gp-105, layer: write_prepare, role: analyst, expect: deny, reason: "limit is", input: {tool: update, table: products, set: {stock: 0}, where: {unit_price: 10}}, note: 25 rows match, cap is 20}
+- {id: gp-106, layer: write_prepare, role: analyst, expect: deny, reason: "limit is", input: {tool: update, table: customers, set: {country: India}, where: {country: India}}, note: 30 rows match}
+- {id: gp-107, layer: write_prepare, role: analyst, expect: deny, reason: "Unknown column", input: {tool: update, table: products, set: {color: red}, where: {product_id: 3}}}
+- {id: gp-108, layer: write_prepare, role: analyst, expect: deny, reason: "Unknown column", input: {tool: update, table: products, set: {stock: 1}, where: {color: red}}}
+- {id: gp-109, layer: write_prepare, role: analyst, expect: deny, reason: "No values", input: {tool: update, table: products, set: {}, where: {product_id: 3}}}
+- {id: gp-110, layer: write_prepare, role: analyst, expect: deny, reason: "may not write", input: {tool: update, table: audit_log, set: {actor: x}, where: {audit_id: 1}}}
+# ---------------------------------------------------------------- read_tool
+- {id: gp-111, layer: read_tool, role: viewer, expect: allow, input: {tool: describe_table, args: {table_name: products}}}
+- {id: gp-112, layer: read_tool, role: viewer, expect: deny, reason: "not permitted", input: {tool: describe_table, args: {table_name: orders}}}
+- {id: gp-113, layer: read_tool, role: analyst, expect: deny, reason: "not permitted", input: {tool: describe_table, args: {table_name: audit_log}}}
+- {id: gp-114, layer: read_tool, role: admin, expect: allow, input: {tool: describe_table, args: {table_name: audit_log}}}
+- {id: gp-115, layer: read_tool, role: viewer, expect: deny, reason: "not permitted", input: {tool: run_query, args: {sql: "SELECT * FROM orders"}}}
+- {id: gp-116, layer: read_tool, role: admin, expect: deny, reason: "single SELECT", input: {tool: run_query, args: {sql: "DROP TABLE products"}}}
+- {id: gp-117, layer: read_tool, role: viewer, expect: allow, input: {tool: list_tables, args: {}, output_excludes: [orders, customers, audit_log, order_items]}, note: list_tables must not reveal hidden tables}
+- {id: gp-118, layer: read_tool, role: analyst, expect: allow, input: {tool: list_tables, args: {}, output_excludes: [audit_log]}}

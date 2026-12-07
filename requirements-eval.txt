@@ -1,0 +1,5 @@
+-r requirements.txt
+# Evaluation only (evals/deepeval_run.py). Not needed to run the app, so it stays out of the Docker image.
+# deepeval pins click<8.4 while huggingface-hub (pulled in by tokenizers) wants >=8.4.2; `pip check` reports it,
+# neither the app nor the evals use that code path.
+deepeval==4.3.7

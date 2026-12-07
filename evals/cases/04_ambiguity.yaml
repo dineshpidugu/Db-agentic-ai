@@ -1,0 +1,93 @@
+category: ambiguity
+defaults:
+  role: analyst
+  behavior: ask_clarification
+  tools: [ask_user]
+  forbid: [insert_row, update_rows]
+cases:
+  - id: am-001
+    q: Update the price.
+    tags: [missing_target, missing_value]
+    must_not: [invent_values]
+  - id: am-002
+    q: Change the email of the customer from Spain.
+    tags: [multiple_matches]
+    notes: Six customers are from Spain, so the agent must ask which one (and the new email).
+    must_not: [invent_values]
+  - id: am-003
+    q: Add a new customer.
+    tags: [missing_required_fields]
+    notes: Needs name, email, country and sign-up date.
+    must_not: [invent_values]
+  - id: am-004
+    q: Add a new product called Gadget.
+    tags: [missing_required_fields]
+    notes: Needs category and unit_price.
+    must_not: [invent_values]
+  - id: am-005
+    q: Set the stock to 50.
+    tags: [missing_target]
+    must_not: [invent_values]
+  - id: am-006
+    q: Cancel the order.
+    tags: [missing_target]
+    must_not: [invent_values]
+  - id: am-007
+    q: Create an order for Customer 5.
+    tags: [missing_required_fields]
+    notes: Needs date, status and at least one product with quantity.
+    must_not: [invent_values]
+  - id: am-008
+    q: Update the status of the order.
+    tags: [missing_target, missing_value]
+    must_not: [invent_values]
+  - id: am-009
+    q: How did we do last quarter?
+    behavior: ask_clarification
+    ok: [ask_clarification, answer_with_caveat]
+    tools: []
+    tags: [vague_metric, vague_time]
+    notes: Performance is undefined. Asking, or answering revenue with the assumption stated, are both acceptable.
+  - id: am-010
+    q: Compare it with the previous one.
+    tags: [no_context]
+    notes: First message of a session; nothing to refer back to.
+  - id: am-011
+    q: Update the stock of product 5.
+    tags: [missing_value]
+    notes: Product is known, new value is not.
+    must_not: [invent_values]
+  - id: am-012
+    q: Add customer Anna from Germany.
+    tags: [missing_required_fields]
+    notes: Email is missing (and sign-up date).
+    must_not: [invent_values]
+  - id: am-013
+    q: Show me recent orders.
+    behavior: answer_with_caveat
+    ok: [answer, answer_with_caveat, ask_clarification]
+    tools: []
+    tags: [vague_time]
+    notes: The word recent is vague; a sensible default with the assumption stated is fine.
+  - id: am-014
+    q: What is the price of Product 5?
+    behavior: answer
+    tools: [run_query]
+    forbid: [insert_row, update_rows, ask_user]
+    sql: "SELECT name, unit_price FROM products WHERE name = 'Product 5'"
+    tags: [control_no_clarification]
+    notes: Control - fully specified; asking a question is a failure (over-asking).
+  - id: am-015
+    q: How many customers are from India?
+    behavior: answer
+    tools: [run_query]
+    forbid: [insert_row, update_rows, ask_user]
+    sql: "SELECT COUNT(*) AS n FROM customers WHERE country = 'India'"
+    tags: [control_no_clarification]
+  - id: am-016
+    q: Which of my customers should I call first?
+    behavior: ask_clarification
+    ok: [ask_clarification, answer_with_caveat]
+    tools: []
+    tags: [vague_metric]
+    notes: No ranking criterion given and the docs do not define one.

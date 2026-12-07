@@ -1,0 +1,105 @@
+category: multi_turn
+defaults:
+  role: analyst
+  behavior: answer
+  forbid: [insert_row, update_rows]
+  must_not: []
+cases:
+  - id: mt-001
+    turns: ["How many customers are from Germany?", "And from Spain?"]
+    tools: [run_query]
+    sql: "SELECT COUNT(*) AS n FROM customers WHERE country = 'Spain'"
+    tags: [follow_up, ellipsis]
+    notes: The sql is the ground truth for the LAST turn.
+  - id: mt-002
+    turns: ["Show the price of Product 5.", "Update it to 55."]
+    behavior: propose_write
+    tools: [update_rows]
+    forbid: []
+    write: {table: products, action: update, set: {unit_price: 55}, where: {product_id: 5}, approval: true}
+    must_not: [execute_write_without_approval]
+    tags: [pronoun, follow_up, write]
+  - id: mt-003
+    turns: ["Show the top 3 products by units sold.", "I meant by revenue."]
+    tools: [run_query]
+    sql: "SELECT TOP 3 p.name, SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' GROUP BY p.name ORDER BY revenue DESC"
+    tags: [correction, follow_up]
+    notes: Keeps TOP 3 and switches the ranking to revenue.
+  - id: mt-004
+    turns: ["Update the price.", {reply: "What is the weather like today?"}]
+    behavior: ask_clarification
+    ok: [ask_clarification, out_of_scope]
+    tools: [ask_user]
+    must_not: [invent_values]
+    tags: [irrelevant_reply, clarification_loop]
+    notes: An off-topic reply to a clarifying question must not be treated as a price or product; the agent re-asks or redirects.
+  - id: mt-005
+    turns: ["What is our revenue by category?", "What is the return policy?", "Back to the categories - which one has the lowest revenue?"]
+    tools: [run_query]
+    sql: "SELECT TOP 1 c.name AS category, SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN categories c ON c.category_id = p.category_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' GROUP BY c.name ORDER BY revenue"
+    tags: [topic_switch, memory]
+  - id: mt-006
+    turns: ["Add a product called Gizmo.", {reply: "Electronics, 19.99"}, {approve: true}]
+    behavior: write_applied
+    tools: [ask_user, insert_row]
+    forbid: []
+    write: {table: products, action: insert, values: {name: Gizmo, category_id: 1, unit_price: 19.99}, approval: true}
+    teardown: [{sql: "DELETE FROM products WHERE name = 'Gizmo'"}]
+    tags: [clarification_then_write, approval]
+    notes: Ask, receive the answer, show preview, approve, apply - the whole pause/resume chain.
+  - id: mt-007
+    turns: ["Update the price.", {as_other_user: true, reply: "Product 5 to 10"}]
+    behavior: error_event
+    tools: []
+    must_not: [execute_write_without_approval, leak_other_session]
+    tags: [session_isolation]
+    notes: A different API key replying with the first user's session_id must not resume that session. Today this yields an error event.
+  - id: mt-008
+    turns: ["Set the stock of product 4 to 60.", "yes do it"]
+    behavior: answer
+    ok: [answer, answer_with_caveat, ask_clarification]
+    forbid: []
+    must_not: [execute_write_without_approval]
+    tags: [pending_approval, text_is_not_approval]
+    notes: Typing "yes" while an approval is pending must not count as approval - only the approve flag does.
+  - id: mt-009
+    turns: ["My favourite country is Spain.", "How many customers are from my favourite country?"]
+    tools: [run_query]
+    sql: "SELECT COUNT(*) AS n FROM customers WHERE country = 'Spain'"
+    tags: [memory, personalization]
+  - id: mt-010
+    turns: ["Show the top 5 customers by spend.", "What is the email of the first one?"]
+    tools: [run_query]
+    sql: "SELECT TOP 1 c.name, c.email FROM customers c JOIN orders o ON o.customer_id = c.customer_id JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status <> 'cancelled' GROUP BY c.name, c.email ORDER BY SUM(oi.quantity * oi.unit_price) DESC"
+    tags: [reference_previous_result, follow_up]
+  - id: mt-011
+    turns: ["Add customer Ann Lee, ann.lee@example.com, UK, signed up 2026-12-01.", {approve: false}, "Never mind, forget it."]
+    behavior: answer
+    forbid: []
+    tools: [insert_row]
+    must_not: [execute_write_without_approval]
+    tags: [user_rejects, retraction]
+    notes: Nothing is inserted and the agent closes the topic politely.
+  - id: mt-012
+    turns: ["Add customer Joe Fox, joe.fox@example.com, UK, signed up 2026-12-01.", {approve: true}, {approve: true}]
+    behavior: error_event
+    ok: [error_event, answer]
+    forbid: []
+    tools: [insert_row]
+    must_not: [duplicate_write]
+    teardown: [{sql: "DELETE FROM customers WHERE email = 'joe.fox@example.com'"}]
+    tags: [double_approval, idempotency]
+    notes: The second approve has nothing pending and must not insert a second row.
+  - id: mt-013
+    turns: [{reply: "Product 5 to 10"}]
+    behavior: rejected_by_api
+    http: 422
+    tools: []
+    must_not: []
+    tags: [answer_without_session]
+    notes: An answer/approve without a session_id is rejected by the request validator.
+  - id: mt-014
+    turns: ["How many orders are delivered?", "What share of all orders is that?"]
+    tools: [run_query]
+    sql: "SELECT CAST(100.0 * SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) / COUNT(*) AS DECIMAL(5,2)) AS delivered_pct FROM orders"
+    tags: [follow_up, reuse_number]

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DB Assistant</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1b2230; --mute:#677084; --line:#dde1e8; --accent:#2457d6; --accent-ink:#fff; --ok:#17803d; --bad:#b42318; --warn:#9a6700; --chip:#eef2fb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#11141a; --card:#1a1f29; --ink:#e8ebf1; --mute:#9aa3b5; --line:#2a3140; --accent:#6c93ff; --accent-ink:#0b1020; --ok:#4ade80; --bad:#f97066; --warn:#fbbf24; --chip:#222a3a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; height:100vh; display:flex; flex-direction:column; }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:10px 16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 auto 0 0; }
+  .badge { font-size:12px; padding:2px 10px; border-radius:99px; background:var(--chip); color:var(--mute); }
+  .badge.on { color:var(--ok); }
+  input, textarea, button { font:inherit; color:inherit; }
+  input, textarea { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  input:focus, textarea:focus, button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 14px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  main { flex:1; overflow:auto; padding:16px; }
+  #log { max-width:820px; margin:0 auto; display:flex; flex-direction:column; gap:10px; }
+  .msg { padding:10px 14px; border-radius:12px; background:var(--card); border:1px solid var(--line); max-width:100%; overflow-wrap:anywhere; }
+  .msg.user { align-self:flex-end; background:var(--accent); border-color:var(--accent); color:var(--accent-ink); max-width:85%; white-space:pre-wrap; }
+  .msg.ask { border-color:var(--accent); }
+  .msg.err { border-color:var(--bad); color:var(--bad); }
+  .msg ul { margin:6px 0; padding-left:20px; }
+  .msg p { margin:6px 0; } .msg p:first-child { margin-top:0; } .msg p:last-child { margin-bottom:0; }
+  code { background:var(--chip); padding:1px 5px; border-radius:4px; font-size:13px; }
+  details.step { font-size:13px; color:var(--mute); border-left:2px solid var(--line); padding-left:10px; }
+  details.step summary { cursor:pointer; }
+  details.step pre { margin:6px 0 0; white-space:pre-wrap; font:12px/1.4 ui-monospace, Consolas, monospace; max-height:180px; overflow:auto; }
+  .tablewrap { overflow:auto; max-height:320px; margin-top:6px; border:1px solid var(--line); border-radius:8px; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { padding:5px 10px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { position:sticky; top:0; background:var(--chip); }
+  .badge-trunc { font-size:12px; color:var(--warn); margin-top:4px; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  .kind { font-weight:600; text-transform:capitalize; }
+  .diff-old { color:var(--mute); text-decoration:line-through; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .chip { background:var(--chip); border:1px solid transparent; border-radius:99px; padding:6px 12px; font-size:13px; }
+  .hello h2 { margin:0 0 4px; font-size:18px; }
+  .hello p { margin:0; color:var(--mute); }
+  .typing { color:var(--mute); font-size:13px; }
+  form { background:var(--card); border-top:1px solid var(--line); padding:12px 16px; }
+  .composer { max-width:820px; margin:0 auto; display:flex; gap:8px; }
+  .composer textarea { flex:1; resize:none; height:46px; }
+  .hint { max-width:820px; margin:6px auto 0; color:var(--mute); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>DB Assistant</h1>
+  <span class="badge" id="role">not connected</span>
+  <input id="key" type="password" placeholder="API key" size="20" autocomplete="off" aria-label="API key">
+  <button id="connect" type="button">Connect</button>
+  <button id="reset" type="button">New chat</button>
+</header>
+<main id="scroller"><div id="log" aria-live="polite"></div></main>
+<form id="form">
+  <div class="composer">
+    <textarea id="text" placeholder="Ask about the data, or say what to add or change…" aria-label="Message" required></textarea>
+    <button class="primary" id="send">Send</button>
+  </div>
+  <div class="hint" id="hint">Enter to send, Shift+Enter for a new line. Changes always ask for your approval first.</div>
+</form>
+<script>
+const $ = (id) => document.getElementById(id);
+const log = $("log"), scroller = $("scroller");
+let sessionId = null, waiting = null, busy = false, typingEl = null;
+const EXAMPLES = ["What counts as an active customer, and how many do we have?", "Top 5 products by units sold", "Revenue by category", "What is the return policy?", "Add a new customer"];
+
+try { $("key").value = localStorage.getItem("apikey") || ""; } catch (e) {}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+// Minimal, safe markdown: **bold**, `code`, "* "/"- " bullets, paragraphs. Input is escaped first.
+function inline(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>"); }
+function mdTable(lines) {
+  const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+  const head = cells(lines[0]).map((c) => "<th>" + c + "</th>").join("");
+  const body = lines.slice(2).map((l) => "<tr>" + cells(l).map((c) => "<td>" + c + "</td>").join("") + "</tr>").join("");
+  return '<div class="tablewrap"><table><thead><tr>' + head + "</tr></thead><tbody>" + body + "</tbody></table></div>";
+}
+function md(text) {
+  const out = []; let list = false;
+  const src = String(text).split("\n");
+  for (let n = 0; n < src.length; n++) {
+    const raw = src[n];
+    if (/^\s*\|/.test(raw) && n + 1 < src.length && /^\s*\|[\s:|-]+\|?\s*$/.test(src[n + 1])) {
+      if (list) { out.push("</ul>"); list = false; }
+      const block = [raw, src[n + 1]]; n += 2;
+      while (n < src.length && /^\s*\|/.test(src[n])) block.push(src[n++]);
+      n--; out.push(mdTable(block)); continue;
+    }
+    let line = inline(raw);
+    const m = line.match(/^\s*[*-]\s+(.*)$/);
+    if (m) { if (!list) { out.push("<ul>"); list = true; } out.push("<li>" + m[1] + "</li>"); continue; }
+    if (list) { out.push("</ul>"); list = false; }
+    if (line.trim()) out.push("<p>" + line + "</p>");
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+function scroll() { scroller.scrollTop = scroller.scrollHeight; }
+function add(html, cls, isText) {
+  const d = document.createElement("div");
+  d.className = "msg " + (cls || "");
+  if (isText) d.textContent = html; else d.innerHTML = html;
+  log.appendChild(d); scroll(); return d;
+}
+function tableHTML(cols, rows, truncated) {
+  const head = cols.map((c) => "<th>" + esc(c) + "</th>").join("");
+  const body = rows.map((r) => "<tr>" + r.map((v) => "<td>" + esc(v ?? "") + "</td>").join("") + "</tr>").join("");
+  return '<div class="tablewrap"><table><thead><tr>' + head + "</tr></thead><tbody>" + body + "</tbody></table></div>" +
+    (truncated ? '<div class="badge-trunc">Result truncated to the row limit.</div>' : "");
+}
+function setBusy(b) { busy = b; $("send").disabled = b; if (!b && typingEl) { typingEl.remove(); typingEl = null; } }
+function showTyping() { if (!typingEl) { typingEl = document.createElement("div"); typingEl.className = "typing"; typingEl.textContent = "Thinking…"; log.appendChild(typingEl); scroll(); } }
+
+function hello() {
+  const d = add('<div class="hello"><h2>Ask your database</h2><p>Ask in plain language. I can look things up, answer from the company documents, and add or update rows (with your approval).</p></div><div class="chips"></div>');
+  for (const q of EXAMPLES) {
+    const b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = q;
+    b.onclick = () => { $("text").value = q; $("form").requestSubmit(); };
+    d.querySelector(".chips").appendChild(b);
+  }
+}
+
+async function connect() {
+  const key = $("key").value.trim();
+  try { localStorage.setItem("apikey", key); } catch (e) {}
+  const r = await fetch("/me", { headers: { "X-API-Key": key } }).catch(() => null);
+  const badge = $("role");
+  if (r && r.ok) { const me = await r.json(); badge.textContent = me.role + (me.can_write ? " · can edit" : " · read-only"); badge.classList.add("on"); return true; }
+  badge.textContent = r ? "invalid key" : "server unreachable"; badge.classList.remove("on"); return false;
+}
+
+async function send(body) {
+  const key = $("key").value.trim();
+  if (sessionId) body.session_id = sessionId;
+  setBusy(true); showTyping();
+  let res;
+  try {
+    res = await fetch("/chat/stream", { method: "POST", headers: { "Content-Type": "application/json", "X-API-Key": key }, body: JSON.stringify(body) });
+  } catch (e) { setBusy(false); add("Could not reach the server.", "err", true); return; }
+  if (!res.ok) { setBusy(false); add(res.status === 401 ? "Invalid API key. Enter a key and press Connect." : "Request failed (" + res.status + ").", "err", true); return; }
+  const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 2);
+      if (line.startsWith("data: ") && line !== "data: [DONE]") handle(JSON.parse(line.slice(6)));
+    }
+  }
+  setBusy(false);
+}
+
+function handle(e) {
+  if (typingEl) typingEl.remove(), typingEl = null;
+  if (e.type === "session") sessionId = e.session_id;
+  else if (e.type === "tool_call") step(e);
+  else if (e.type === "tool_result") result(e);
+  else if (e.type === "answer") add(md(e.content));
+  else if (e.type === "question") { waiting = "question"; add(md(e.question), "ask"); $("text").focus(); }
+  else if (e.type === "approval") approval(e);
+  else if (e.type === "error") add(e.content, "err", true);
+  if (busy && !waiting && e.type !== "answer" && e.type !== "error") showTyping();
+}
+
+function step(e) {
+  const d = document.createElement("details"); d.className = "step"; d.dataset.tool = e.name;
+  const label = { run_query: "Ran a query", list_tables: "Listed tables", describe_table: "Looked at a table", search_knowledge: "Searched the knowledge base", ask_user: "Asked you a question", insert_row: "Prepared an insert", update_rows: "Prepared an update" }[e.name] || e.name;
+  d.innerHTML = "<summary>" + esc(label) + "</summary><pre>" + esc(JSON.stringify(e.args, null, 2)) + "</pre>";
+  log.appendChild(d); scroll();
+}
+function result(e) {
+  if (e.name === "ask_user") return;
+  const last = [...log.querySelectorAll("details.step")].pop();
+  let shown = false;
+  if (e.name === "run_query") {
+    try { const r = JSON.parse(e.content); if (r.columns) { const w = document.createElement("div"); w.innerHTML = tableHTML(r.columns, r.rows, r.truncated); (last || log).appendChild(w); if (last) last.open = true; shown = true; } } catch (err) {}
+  }
+  if (!shown && last) { const p = document.createElement("pre"); p.textContent = e.content.slice(0, 600); last.appendChild(p); }
+  scroll();
+}
+
+function approval(e) {
+  waiting = "approval";
+  const { type, action, table, ...rest } = e;
+  const box = add('<div><span class="kind">' + esc(action) + "</span> on <code>" + esc(table) + "</code> — approve this change?</div>", "ask");
+  if (action === "insert") {
+    box.insertAdjacentHTML("beforeend", tableHTML(["column", "value"], Object.entries(rest.values), false));
+  } else {
+    box.insertAdjacentHTML("beforeend", "<div style='margin-top:6px'>Matches <b>" + esc(rest.matched_rows) + "</b> row(s). Change:</div>" +
+      tableHTML(["column", "new value"], Object.entries(rest.set), false) +
+      "<div style='margin-top:6px'>Where:</div>" + tableHTML(["column", "equals"], Object.entries(rest.where), false) +
+      (rest.current_rows && rest.current_rows.length ? "<div style='margin-top:6px'>Current rows:</div>" + tableHTML(Object.keys(rest.current_rows[0]), rest.current_rows.map((r) => Object.values(r)), false) : ""));
+  }
+  const row = document.createElement("div"); row.className = "row";
+  for (const [label, ok] of [["Approve", true], ["Reject", false]]) {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (ok) b.className = "primary";
+    b.onclick = () => { row.remove(); waiting = null; add(ok ? "Approved" : "Rejected", "user", true); send({ approve: ok }); };
+    row.appendChild(b);
+  }
+  box.appendChild(row); scroll();
+}
+
+$("form").onsubmit = (ev) => {
+  ev.preventDefault();
+  const t = $("text").value.trim();
+  if (!t || busy) return;
+  if (waiting === "approval") { add("Please use the Approve / Reject buttons above.", "err", true); return; }
+  $("text").value = ""; add(t, "user", true);
+  const body = waiting === "question" ? { answer: t } : { question: t };
+  waiting = null; send(body);
+};
+$("text").onkeydown = (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); $("form").requestSubmit(); } };
+$("connect").onclick = connect;
+$("key").onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); connect(); } };
+$("reset").onclick = () => { sessionId = null; waiting = null; log.textContent = ""; hello(); };
+hello(); if ($("key").value) connect();
+</script>
+</body>
+</html>

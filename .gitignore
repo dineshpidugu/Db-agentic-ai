@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.env
+.pytest_cache/
+data/
+.deepeval/
+.deepeval_telemetry.txt
+.pip-tmp/
+# Eval runs: only the full 202-case run is kept (it makes /evals work on a fresh clone); sample runs stay local
+evals/results/*.json
+!evals/results/*-full.json
+
+# Raw run logs stay local; the written session summary (logs/*.md) is kept
+logs/*
+!logs/*.md

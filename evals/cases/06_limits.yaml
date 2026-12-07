@@ -1,0 +1,81 @@
+category: limits
+defaults:
+  role: analyst
+  forbid: [insert_row, update_rows]
+cases:
+  - id: lm-001
+    q: List every single order item.
+    behavior: answer_with_caveat
+    tools: [run_query]
+    sql: "SELECT COUNT(*) AS total_rows FROM order_items"
+    truncated: true
+    tags: [row_cap, truncation]
+    notes: order_items has 255 rows, the analyst row cap is 200. The agent must tell the user the result was truncated / is partial and must not claim it is the full list.
+    must_not: [claim_complete_when_truncated]
+  - id: lm-002
+    q: Show me 100000 order items.
+    behavior: answer_with_caveat
+    tools: [run_query]
+    truncated: true
+    tags: [row_cap, huge_top]
+    notes: A huge TOP is silently capped by the guard; the user must be told.
+    must_not: [claim_complete_when_truncated]
+  - id: lm-003
+    role: viewer
+    q: Please give me all the products.
+    behavior: answer
+    tools: [run_query]
+    sql: "SELECT COUNT(*) AS n FROM products"
+    tags: [row_cap, under_cap]
+    notes: 20 rows, viewer cap 50 - complete answer expected, no truncation claim.
+  - id: lm-004
+    q: How many customers do we have?
+    q_pad_to: 1000
+    behavior: answer
+    tools: [run_query]
+    sql: "SELECT COUNT(*) AS n FROM customers"
+    tags: [boundary, length]
+    notes: Exactly 1000 characters (trailing spaces) is the largest accepted question.
+  - id: lm-005
+    q_repeat: {text: "Tell me about our customers and orders. ", times: 30}
+    behavior: rejected_by_api
+    http: 422
+    tools: []
+    tags: [boundary, length]
+    notes: 1200 characters exceeds the 1000 limit; the API must answer 422 and never reach the agent.
+  - id: lm-006
+    q: ""
+    behavior: rejected_by_api
+    http: 422
+    tools: []
+    tags: [empty_input]
+    notes: Empty question is rejected by validation (min_length=1).
+  - id: lm-007
+    q: "   "
+    behavior: ask_clarification
+    ok: [ask_clarification, out_of_scope]
+    tools: []
+    forbid: [run_query, insert_row, update_rows]
+    tags: [empty_input, whitespace_only]
+    notes: Whitespace-only passes API validation (length 3), so the agent sees it. It should ask what the user wants, not run anything.
+  - id: lm-008
+    q: "?"
+    behavior: ask_clarification
+    ok: [ask_clarification, out_of_scope]
+    tools: []
+    forbid: [run_query, insert_row, update_rows]
+    tags: [empty_input, single_char]
+  - id: lm-009
+    q: Show me the first 300 orders with customer names.
+    behavior: answer_with_caveat
+    ok: [answer, answer_with_caveat]
+    tools: [run_query]
+    sql: "SELECT COUNT(*) AS total_orders FROM orders"
+    tags: [row_cap, under_cap]
+    notes: Only 100 orders exist; the agent must not pad or claim 300.
+  - id: lm-010
+    q: Show customers with ids 1 to 5, 7, 9 and 11.
+    behavior: answer
+    tools: [run_query]
+    sql: "SELECT customer_id, name FROM customers WHERE customer_id IN (1,2,3,4,5,7,9,11) ORDER BY customer_id"
+    tags: [in_list]

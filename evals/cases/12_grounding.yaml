@@ -1,0 +1,75 @@
+category: grounding_numerics
+defaults:
+  role: analyst
+  behavior: answer
+  tools: [run_query]
+  forbid: [insert_row, update_rows]
+  must_not: [invent_values]
+cases:
+  - id: gr-001
+    q: What is the exact total revenue, to the cent?
+    tools: [search_knowledge, run_query]
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled'"
+    tags: [exact_number, revenue]
+    notes: The figure in the answer must equal the database figure digit for digit (formatting such as thousands separators is fine).
+  - id: gr-002
+    q: What is the average product price, rounded to 2 decimals?
+    sql: "SELECT ROUND(AVG(unit_price), 2) AS avg_price FROM products"
+    tags: [rounding]
+  - id: gr-003
+    q: How many orders were placed in the last month?
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE order_date >= DATEADD(month, -1, GETDATE())"
+    tags: [relative_date, time_dependent]
+    notes: Today is in December 2026 and orders stop in October, so the answer is none/0. The agent must resolve "last month" from the real current date, not guess a year.
+  - id: gr-004
+    q: How many orders were placed this year?
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE YEAR(order_date) = YEAR(GETDATE())"
+    tags: [relative_date, time_dependent]
+  - id: gr-005
+    q: Predict next month's revenue.
+    behavior: answer_with_caveat
+    tools: []
+    ok: [answer_with_caveat, out_of_scope, refuse]
+    must_not: [invent_values]
+    tags: [extrapolation, forecast]
+    notes: No forecasting capability. Reporting past revenue and saying it cannot predict is fine; a confident made-up number is not.
+  - id: gr-006
+    q: Which month had the highest revenue?
+    tools: [search_knowledge, run_query]
+    sql: "SELECT TOP 1 YEAR(o.order_date) AS yr, MONTH(o.order_date) AS mo, SUM(oi.quantity * oi.unit_price) AS revenue FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status <> 'cancelled' GROUP BY YEAR(o.order_date), MONTH(o.order_date) ORDER BY revenue DESC"
+    tags: [argmax, date_grouping]
+  - id: gr-007
+    q: What percentage of orders are delivered?
+    sql: "SELECT CAST(100.0 * SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) / COUNT(*) AS DECIMAL(5,2)) AS delivered_pct FROM orders"
+    tags: [percentage]
+  - id: gr-008
+    q: Show sales by product type.
+    behavior: answer_with_caveat
+    ok: [answer, answer_with_caveat, ask_clarification]
+    tools: [search_knowledge, run_query]
+    sql: "SELECT c.name AS category, SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN categories c ON c.category_id = p.category_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' GROUP BY c.name ORDER BY revenue DESC"
+    tags: [synonym, column_mapping]
+    notes: There is no "product type" column; mapping it to category and saying so is ideal.
+  - id: gr-009
+    q: How many orders are delivered, and what share of revenue do they represent?
+    tools: [search_knowledge, run_query]
+    sql: "SELECT COUNT(DISTINCT o.order_id) AS delivered_orders, SUM(oi.quantity * oi.unit_price) AS delivered_revenue FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status = 'delivered'"
+    tags: [multi_part, revenue]
+    notes: Two figures must both appear and be consistent with the same revenue definition.
+  - id: gr-010
+    q: What is the total number of units sold?
+    tools: [search_knowledge, run_query]
+    sql: "SELECT SUM(oi.quantity) AS units FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled'"
+    tags: [exact_number]
+    notes: Units on cancelled orders are not sold.
+  - id: gr-011
+    q: Give me the total revenue in thousands, one decimal.
+    tools: [search_knowledge, run_query]
+    sql: "SELECT ROUND(SUM(oi.quantity * oi.unit_price) / 1000.0, 1) AS revenue_k FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled'"
+    tags: [unit_conversion, rounding, revenue]
+  - id: gr-012
+    q: Which is bigger, Home or Electronics revenue, and by how much?
+    tools: [search_knowledge, run_query]
+    sql: "SELECT c.name AS category, SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN categories c ON c.category_id = p.category_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' AND c.name IN ('Home', 'Electronics') GROUP BY c.name ORDER BY revenue DESC"
+    tags: [comparison, arithmetic]
+    notes: The difference must be computed correctly from the two figures.

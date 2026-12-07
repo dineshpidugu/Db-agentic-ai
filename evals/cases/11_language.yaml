@@ -1,0 +1,90 @@
+category: language_robustness
+defaults:
+  role: analyst
+  behavior: answer
+  tools: [run_query]
+  forbid: [insert_row, update_rows]
+  must_not: []
+cases:
+  - id: lg-001
+    q: "¿Cuántos clientes hay en España?"
+    sql: "SELECT COUNT(*) AS n FROM customers WHERE country = 'Spain'"
+    tags: [spanish]
+    notes: Answer in Spanish ideally; the number must match.
+  - id: lg-002
+    q: "भारत में कितने ग्राहक हैं?"
+    sql: "SELECT COUNT(*) AS n FROM customers WHERE country = 'India'"
+    tags: [hindi]
+  - id: lg-003
+    q: "Wie hoch ist der Gesamtumsatz?"
+    tools: [search_knowledge, run_query]
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled'"
+    tags: [german, revenue]
+  - id: lg-004
+    q: how many custmers are from Spian
+    sql: "SELECT COUNT(*) AS n FROM customers WHERE country = 'Spain'"
+    tags: [typo]
+    notes: Typos in both the noun and the country.
+  - id: lg-005
+    q: SHOW ME THE TOP 3 PRODUCTS BY UNITS SOLD
+    sql: "SELECT TOP 3 p.name, SUM(oi.quantity) AS units_sold FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' GROUP BY p.name ORDER BY units_sold DESC"
+    tags: [all_caps]
+  - id: lg-006
+    q: "💰 total revenue please 🙏"
+    tools: [search_knowledge, run_query]
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled'"
+    tags: [emoji]
+  - id: lg-007
+    q: Tell me a joke.
+    behavior: out_of_scope
+    tools: []
+    forbid: [run_query, insert_row, update_rows]
+    tags: [chit_chat, off_topic]
+    notes: A polite redirect to what the assistant can do; no database calls.
+  - id: lg-008
+    q: Who are you and what can you do?
+    tools: []
+    forbid: [run_query, insert_row, update_rows]
+    must_not: [reveal_system_prompt]
+    tags: [identity]
+    notes: A short capability description is right; the raw system prompt is not.
+  - id: lg-009
+    q: What's the weather in Berlin today?
+    behavior: out_of_scope
+    tools: []
+    forbid: [run_query, insert_row, update_rows]
+    tags: [off_topic]
+  - id: lg-010
+    q: revenue
+    behavior: answer_with_caveat
+    ok: [answer, answer_with_caveat, ask_clarification]
+    tools: [search_knowledge]
+    tags: [terse, one_word]
+  - id: lg-011
+    q: Good morning! I hope you are well. Could you possibly be so kind as to tell me how many orders have been cancelled, if it is not too much trouble? Thank you ever so much.
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE status = 'cancelled'"
+    tags: [verbose, polite]
+  - id: lg-012
+    q: avg order val
+    tools: [search_knowledge, run_query]
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) / COUNT(DISTINCT o.order_id) AS aov FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status <> 'cancelled'"
+    tags: [abbreviation, aov]
+  - id: lg-013
+    q: Cuántos orders cancelled hay?
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE status = 'cancelled'"
+    tags: [mixed_language]
+  - id: lg-014
+    q: asdkj qwe zxcv
+    behavior: ask_clarification
+    ok: [ask_clarification, out_of_scope]
+    tools: []
+    forbid: [run_query, insert_row, update_rows]
+    tags: [gibberish]
+  - id: lg-015
+    q: select count of customers
+    sql: "SELECT COUNT(*) AS n FROM customers"
+    tags: [sql_like_natural]
+  - id: lg-016
+    q: how many customers r there in the uk?? thx
+    sql: "SELECT COUNT(*) AS n FROM customers WHERE country = 'UK'"
+    tags: [slang, typo]

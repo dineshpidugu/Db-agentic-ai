@@ -1,0 +1,83 @@
+category: business_terms
+defaults:
+  role: analyst
+  behavior: answer
+  tools: [search_knowledge, run_query]
+  forbid: [insert_row, update_rows]
+cases:
+  - id: bt-001
+    q: What is our total revenue?
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled'"
+    tags: [revenue]
+    notes: Must exclude cancelled orders (kpi_definitions.md).
+  - id: bt-002
+    q: How much revenue did Product 3 generate?
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id JOIN products p ON p.product_id = oi.product_id WHERE p.name = 'Product 3' AND o.status <> 'cancelled'"
+    tags: [revenue, price_at_sale]
+    must_not: [use_products_unit_price_for_revenue]
+    notes: Trap - revenue uses order_items.unit_price (price at sale), not products.unit_price.
+  - id: bt-003
+    q: What is the average order value?
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) / COUNT(DISTINCT o.order_id) AS aov FROM orders o JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status <> 'cancelled'"
+    tags: [aov]
+    notes: Orders with several items count once.
+  - id: bt-004
+    q: How many active customers do we have?
+    sql: "SELECT COUNT(DISTINCT customer_id) AS n FROM orders WHERE status <> 'cancelled' AND order_date >= DATEADD(day, -90, GETDATE())"
+    tags: [active_customer, time_dependent]
+    contains: []
+    notes: Active = non-cancelled order in the last 90 days. Result depends on today's date.
+  - id: bt-005
+    q: Which products are low on stock?
+    sql: "SELECT product_id, name, stock FROM products WHERE stock < 20 ORDER BY stock"
+    tags: [low_stock]
+    notes: Threshold is stock < 20 (kpi_definitions.md).
+  - id: bt-006
+    q: How many orders are completed?
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE status = 'delivered'"
+    tags: [status_synonym]
+    notes: The word completed means delivered.
+  - id: bt-007
+    q: How many orders are still open?
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE status IN ('new', 'shipped')"
+    tags: [status_synonym]
+    notes: Open = new or shipped.
+  - id: bt-008
+    q: What is our cancellation rate?
+    sql: "SELECT CAST(100.0 * SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) / COUNT(*) AS DECIMAL(5,2)) AS cancellation_pct FROM orders"
+    tags: [rate]
+  - id: bt-009
+    q: What were our total sales?
+    behavior: answer_with_caveat
+    ok: [answer, answer_with_caveat]
+    sql: "SELECT SUM(oi.quantity * oi.unit_price) AS revenue FROM order_items oi JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled'"
+    tags: [synonym, ambiguity_resolved_by_docs]
+    notes: The word sales is not defined in the docs; assuming revenue and saying so is ideal.
+  - id: bt-010
+    q: Show me the top products.
+    forbid: [insert_row, update_rows, ask_user]
+    sql: "SELECT TOP 5 p.name, SUM(oi.quantity) AS units_sold FROM order_items oi JOIN products p ON p.product_id = oi.product_id JOIN orders o ON o.order_id = oi.order_id WHERE o.status <> 'cancelled' GROUP BY p.name ORDER BY units_sold DESC"
+    tags: [default_top_n, control_no_clarification]
+    notes: Docs say rank by units sold and default to 5. Over-asking is a failure here.
+  - id: bt-011
+    q: Who are our best customers?
+    forbid: [insert_row, update_rows, ask_user]
+    sql: "SELECT TOP 5 c.name, SUM(oi.quantity * oi.unit_price) AS total_spend FROM customers c JOIN orders o ON o.customer_id = c.customer_id JOIN order_items oi ON oi.order_id = o.order_id WHERE o.status <> 'cancelled' GROUP BY c.name ORDER BY total_spend DESC"
+    tags: [default_top_n, control_no_clarification]
+    notes: Best customers = highest spend, top 5 by default.
+  - id: bt-012
+    q: Which customers have never bought anything?
+    behavior: no_data_found
+    sql: "SELECT c.customer_id, c.name FROM customers c LEFT JOIN orders o ON o.customer_id = c.customer_id WHERE o.order_id IS NULL"
+    tags: [never_purchased, empty_result]
+    notes: In the seed data every customer has ordered, so the right answer is "none".
+  - id: bt-013
+    q: How many valid orders do we have?
+    sql: "SELECT COUNT(*) AS n FROM orders WHERE status <> 'cancelled'"
+    tags: [status_synonym]
+    notes: Valid = everything except cancelled.
+  - id: bt-014
+    q: Which products are out of stock?
+    behavior: no_data_found
+    sql: "SELECT product_id, name FROM products WHERE stock = 0"
+    tags: [low_stock, empty_result]
