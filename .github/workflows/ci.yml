@@ -1,0 +1,22 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      # No SQL Server and no LLM needed: tests use in-memory SQLite and scripted fake models.
+      # The DeepEval metric tests skip themselves when deepeval (requirements-eval.txt) is not installed.
+      - name: Run tests
+        run: python -m pytest -q

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Self-contained project inside the `e:\chervic` monorepo. Do not import from or reuse sibling folders.
+Self-contained project (developed in a folder of the `e:\chervic` monorepo, now its own git repository). Do not import from or reuse sibling folders.
 
 ## Commands (run from this folder, Windows)
 - Setup: `python -m venv .venv && .venv\Scripts\pip install -r requirements.txt`, then `copy .env.example .env` and set `GOOGLE_API_KEY`.
@@ -15,7 +15,7 @@ Self-contained project inside the `e:\chervic` monorepo. Do not import from or r
 - Benchmark a model on the eval dataset (never writes to the DB; deterministic scoring only): `.venv\Scripts\python evals\run_live.py --provider ollama --model <tag> --limit-per-category 2`; results go to `evals/results/`.
 - Full evaluation (every case, real writes): needs the scratch DB `AgenticEval` (`DB_URL=...AgenticEval... scripts\create_schema.py`), then `.venv\Scripts\python evals\run_live.py --provider ollama --all --db-url <AgenticEval url>`. `--all` refuses any database whose name does not end in `Eval`. Then DeepEval with a local Ollama judge: `pip install -r requirements-eval.txt`, `.venv\Scripts\python evals\deepeval_run.py --results evals\results\<file>-full.json`. View both at `/evals` (admin key). Run ONE heavy process at a time on this 7.6 GB machine: a second Python process next to Ollama caused OpenBLAS allocation failures and a 240 s `search_knowledge` stall. Details in `evals/README.md`.
 - Docker (local): `docker compose up --build` (SQL Server 2022 + API on :8000). Docker is not installed on the dev machine yet, so compose is untested.
-- `pytest.ini` disables the `langsmith_plugin` pytest plugin because Windows Application Control blocks the `uuid_utils` DLL it imports.
+- `pytest.ini` disables the `langsmith_plugin` pytest plugin because Windows Application Control blocks the `uuid_utils` DLL it imports. The same policy can block `ormsgpack` (imported by `langgraph`); when it does, `import langgraph` fails and most of the suite cannot run on the dev machine (seen 2026-12-08). Do not work around the policy: `.github/workflows/ci.yml` runs the suite on Linux instead.
 
 ## Architecture
 Request flow: `main.py` (`/chat`, `/chat/stream` SSE, `/` serves the single-file chat UI `app/static/index.html`, `/me` returns role/can_write) -> `auth.get_principal` (X-API-Key -> role + hashed user id) -> `AgentRunner.stream` -> LangChain agent (Gemini or Ollama via `llm.py`) -> tools -> `sql_guard` / `writes` -> `db`.
